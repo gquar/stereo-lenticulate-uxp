@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <script src="main.js" defer></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div id="app">
+    <div id="content">
+      <sp-heading size="M">Stereo Layer Align</sp-heading>
+
+      <!-- LAYER SELECTION -->
+      <section class="card" id="layerSelectionCard">
+        <sp-heading size="S">Layers</sp-heading>
+
+        <!-- Scrollable checklist populated by main.js on load -->
+        <div id="layerChecklist" class="layerChecklist">
+          <p class="layerListEmpty">Loading…</p>
+        </div>
+
+        <div class="row">
+          <sp-button id="btnLoadLayers" variant="cta">Load Selected Layers</sp-button>
+          <sp-button id="btnRefreshLayers" variant="secondary">Refresh List</sp-button>
+        </div>
+
+        <!-- "Refresh List" clears the loaded state and re-reads the active document. -->
+        <sp-body id="loadedInfo">No layers loaded.</sp-body>
+      </section>
+
+      <!-- STATUS / PAIR NAV -->
+      <section class="card">
+        <sp-body id="statusText">No document loaded.</sp-body>
+
+        <div class="row">
+          <sp-button id="btnPrevPair" variant="secondary">Prev Pair</sp-button>
+          <sp-button id="btnNextPair" variant="secondary">Next Pair</sp-button>
+        </div>
+
+        <sp-body id="pairLabel">Pair: —</sp-body>
+      </section>
+
+      <!-- PREVIEW -->
+      <section class="card" id="previewCard">
+        <div class="row rowBetween">
+          <sp-heading size="S">Feature Preview</sp-heading>
+          <sp-body id="canvasDims">—</sp-body>
+        </div>
+
+        <canvas id="previewCanvas" width="300" height="200"></canvas>
+
+        <div class="row">
+          <sp-button id="btnToggleTwoVisible" variant="secondary">Show Only This Pair</sp-button>
+        </div>
+      </section>
+
+      <!-- TRANSFORMS -->
+      <section class="card">
+        <sp-heading size="S">Transform (Top Layer Only)</sp-heading>
+
+        <sp-body>Translate (nudges)</sp-body>
+        <div class="grid">
+          <sp-button id="btnUp" variant="secondary">↑</sp-button>
+          <sp-button id="btnDown" variant="secondary">↓</sp-button>
+          <sp-button id="btnLeft" variant="secondary">←</sp-button>
+          <sp-button id="btnRight" variant="secondary">→</sp-button>
+        </div>
+
+        <div class="row">
+          <sp-body>Scale X</sp-body>
+          <sp-button id="btnScaleLink" variant="secondary">&#128279; Linked</sp-button>
+        </div>
+        <sp-slider id="scaleX" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
+
+        <sp-body>Scale Y</sp-body>
+        <sp-slider id="scaleY" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
+      </section>
+    </div>
+
+    <!-- APPLY (should stay visible) -->
+    <footer class="row" id="applyBar">
+      <sp-button id="btnResetPair" variant="secondary">Reset Pair</sp-button>
+      <sp-button id="btnApply" variant="cta">Apply to Document</sp-button>
+    </footer>
+  </div>
+</body>
+</html>
