@@ -30,7 +30,10 @@ entrypoints.setup({
     vanilla: {
       show() {
         // If DOM is already ready, react to document switches.
-        if (domReady) _checkDocumentChanged();
+        if (domReady) {
+          _checkDocumentChanged();
+          setTimeout(() => _runCanvasSmokeTest("panel show"), 0);
+        }
       },
     },
   },
@@ -480,6 +483,21 @@ function _docDimValue(val) {
   return (typeof val === "object" && val !== null && "value" in val) ? val.value : val;
 }
 
+function _runCanvasSmokeTest(source) {
+  console.log(`[SMOKE] running preview canvas smoke test from ${source}`);
+  const canvas = document.getElementById("previewCanvas");
+  const ok = drawModule.drawPreviewSmokeTest(canvas);
+  const dimsEl = document.getElementById("canvasDims");
+  if (dimsEl) {
+    dimsEl.textContent = ok && canvas
+      ? `Smoke: ${canvas.width}×${canvas.height}`
+      : "Smoke: failed";
+  }
+  setStatus(ok
+    ? `Canvas smoke test complete (${source}).`
+    : `Canvas smoke test failed (${source}).`);
+}
+
 // ---------------------------------------------------------------------------
 // DOM-ready wiring
 // ---------------------------------------------------------------------------
@@ -582,8 +600,8 @@ document.addEventListener("DOMContentLoaded", () => {
   updatePairLabel();
   refreshLayerList(); // reads active doc, sets final status message
 
-  // Initial placeholder draw — no CSS size change before this, so it persists.
-  drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
+  // Temporary Phase 3C smoke test: verifies the panel canvas can draw at startup.
+  _runCanvasSmokeTest("DOMContentLoaded");
 });
 
 // ---------------------------------------------------------------------------

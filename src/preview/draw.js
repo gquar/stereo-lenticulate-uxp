@@ -35,7 +35,9 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   // Always start with an opaque white fill.
   // NEVER use clearRect — it sets alpha=0, making the canvas a transparent
   // "hole" that shows the Photoshop document behind the plugin window.
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (typeof ctx.setTransform === "function") {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, cw, ch);
 
@@ -79,6 +81,66 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   _drawClass(ctx, pixelClass, 1, cw, ch, "rgb(0,100,200)");   // blue  — bottom
   _drawClass(ctx, pixelClass, 2, cw, ch, "rgb(210,50,0)");    // red   — top
   _drawClass(ctx, pixelClass, 3, cw, ch, "rgb(40,40,40)");    // dark  — overlap
+}
+
+function drawPreviewSmokeTest(canvas) {
+  console.log("[SMOKE] previewCanvas found:", !!canvas);
+  if (!canvas) return false;
+
+  const ctx = canvas.getContext("2d");
+  console.log("[SMOKE] 2D context created:", !!ctx);
+  if (!ctx) return false;
+
+  const cw = canvas.width;
+  const ch = canvas.height;
+  console.log(`[SMOKE] previewCanvas size: ${cw}x${ch}`);
+  if (canvas.style) {
+    canvas.style.width = `${cw}px`;
+    canvas.style.height = `${ch}px`;
+  }
+  if (canvas.getBoundingClientRect) {
+    const rect = canvas.getBoundingClientRect();
+    console.log(`[SMOKE] previewCanvas layout: ${rect.width}x${rect.height}`);
+  }
+  if (cw <= 0 || ch <= 0) {
+    console.error("[SMOKE] previewCanvas has zero width or height.");
+    return false;
+  }
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, cw, ch);
+
+  ctx.fillStyle = "rgb(0, 100, 200)";
+  ctx.fillRect(12, 12, 72, 44);
+  ctx.fillStyle = "rgb(210, 50, 0)";
+  ctx.fillRect(92, 12, 72, 44);
+  ctx.fillStyle = "rgb(40, 40, 40)";
+  ctx.fillRect(172, 12, 72, 44);
+
+  if (
+    typeof ctx.beginPath === "function" &&
+    typeof ctx.moveTo === "function" &&
+    typeof ctx.lineTo === "function" &&
+    typeof ctx.stroke === "function"
+  ) {
+    ctx.strokeStyle = "rgb(0, 0, 0)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(12, ch - 16);
+    ctx.lineTo(cw - 12, 72);
+    ctx.stroke();
+  }
+
+  if (typeof ctx.fillText === "function") {
+    ctx.fillStyle = "#111111";
+    ctx.font = "18px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Canvas OK", cw / 2, ch / 2);
+  }
+
+  console.log("[SMOKE] preview canvas smoke test draw complete.");
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -165,4 +227,4 @@ function _drawClass(ctx, pixelClass, targetClass, cw, ch, style) {
   }
 }
 
-module.exports = { drawPair };
+module.exports = { drawPair, drawPreviewSmokeTest };

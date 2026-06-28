@@ -123,6 +123,8 @@ body {
    so this CSS value is a belt-and-suspenders fallback only. */
 #previewCanvas {
   display: block;
+  width: 300px;
+  height: 200px;
   border: 1px solid #888;
   border-radius: 4px;
   margin-top: 8px;
