@@ -1,6 +1,6 @@
 {
-  "id": "Test-2hipex",
-  "name": "Stereo Layer Align",
+  "id": "stereo-lenticulate-uxp",
+  "name": "Stereo Lenticulate",
   "version": "1.0.0",
   "main": "index.html",
   "host": {
@@ -35,12 +35,11 @@
       },
       "icons": [
         {
-          "width": 32,
-          "height": 32,
-          "path": "icons/icon_D.png",
+          "width": 23,
+          "height": 23,
+          "path": "icons/dark@1x.png",
           "scale": [
-            1,
-            2
+            1
           ],
           "theme": [
             "dark",
@@ -51,12 +50,11 @@
           ]
         },
         {
-          "width": 32,
-          "height": 32,
-          "path": "icons/icon_N.png",
+          "width": 23,
+          "height": 23,
+          "path": "icons/light@1x.png",
           "scale": [
-            1,
-            2
+            1
           ],
           "theme": [
             "lightest",
@@ -68,7 +66,7 @@
         }
       ],
       "label": {
-        "default": "Stereo Layer Align"
+        "default": "Stereo Lenticulate"
       }
     }
   ],
@@ -76,10 +74,9 @@
     {
       "width": 23,
       "height": 23,
-      "path": "icons/dark.png",
+      "path": "icons/dark@1x.png",
       "scale": [
-        1,
-        2
+        1
       ],
       "theme": [
         "darkest",
@@ -90,10 +87,9 @@
     {
       "width": 23,
       "height": 23,
-      "path": "icons/light.png",
+      "path": "icons/light@1x.png",
       "scale": [
-        1,
-        2
+        1
       ],
       "theme": [
         "lightest",
