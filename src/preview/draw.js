@@ -16,6 +16,25 @@
 
 "use strict";
 
+// Per-frame draw logging is off by default: console output during slider
+// drags is measurable overhead. Flip to true when debugging the renderer.
+const DEBUG_DRAW_LOGS = false;
+
+// Throttle for per-frame [DRAW] logging (see drawPair).
+let _lastDrawLogTime = 0;
+
+// Blank-frame diagnostics: counted always, logged at most once per second.
+let _blankFrameCount = 0;
+let _lastBlankLogTime = 0;
+
+// Reusable classification buffer (avoids a new Uint8Array allocation per frame).
+let _scratch = { cw: 0, ch: 0, buf: null };
+
+// Cached classification of the static bottom/reference layer. The bottom
+// layer never moves during slider drags, so its class map is computed once
+// per (entry, canvas size) and memcpy'd into the scratch buffer each frame.
+let _bottomCache = { entry: null, cw: 0, ch: 0, cls: null };
+
 /**
  * Draw one pair onto the canvas.
  *
@@ -32,23 +51,26 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   const cw = canvas.width;
   const ch = canvas.height;
 
-  // Always start with an opaque white fill.
   // NEVER use clearRect — it sets alpha=0, making the canvas a transparent
   // "hole" that shows the Photoshop document behind the plugin window.
   if (typeof ctx.setTransform === "function") {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, cw, ch);
 
   if (!bottomEntry && !topEntry) {
-    // Placeholder — no data loaded yet.
-    ctx.fillStyle = "#aaa";
-    ctx.font = "13px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("Load layers to see preview", cw / 2, ch / 2);
-    console.log("[DRAW] No entries — placeholder drawn.");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, cw, ch);
+    // Placeholder — no data loaded yet. The opaque white fill above is the
+    // placeholder itself; canvas text is optional because ctx.fillText is
+    // unsupported in some UXP builds (messages belong in #statusText instead).
+    if (typeof ctx.fillText === "function") {
+      ctx.fillStyle = "#aaa";
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Load layers to see preview", cw / 2, ch / 2);
+    }
+    console.log("[DRAW] No entries — opaque placeholder drawn.");
     return;
   }
 
@@ -57,30 +79,78 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   //   1 = bottom layer edge only  → blue
   //   2 = top layer edge only     → red
   //   3 = both layers (overlap)   → near-black
-  const pixelClass = new Uint8Array(cw * ch); // zero-initialised
+  // Reuse the scratch buffer across frames; seed it from the cached static
+  // bottom-layer map so only the moving top layer is re-classified per frame.
+  if (_scratch.cw !== cw || _scratch.ch !== ch || !_scratch.buf) {
+    _scratch = { cw, ch, buf: new Uint8Array(cw * ch) };
+  }
+  const pixelClass = _scratch.buf;
 
   if (bottomEntry) {
-    _classifyEdges(pixelClass, cw, ch, bottomEntry, 1, null);
+    pixelClass.set(_getBottomClassMap(bottomEntry, cw, ch));
+  } else {
+    pixelClass.fill(0);
   }
   if (topEntry) {
     _classifyEdges(pixelClass, cw, ch, topEntry, 2, topTransform);
   }
 
-  // Diagnostic: count pixels per class so we can verify in the console.
-  let blueCt = 0, redCt = 0, darkCt = 0;
-  for (let i = 0; i < pixelClass.length; i++) {
-    if      (pixelClass[i] === 1) blueCt++;
-    else if (pixelClass[i] === 2) redCt++;
-    else if (pixelClass[i] === 3) darkCt++;
+  // Diagnostic: count pixels per class. Debug-only AND throttled — the
+  // counting loop and console.log are pure overhead during slider drags.
+  if (DEBUG_DRAW_LOGS) {
+    const now = Date.now();
+    if (now - _lastDrawLogTime > 1000) {
+      _lastDrawLogTime = now;
+      let blueCt = 0, redCt = 0, darkCt = 0;
+      for (let i = 0; i < pixelClass.length; i++) {
+        if      (pixelClass[i] === 1) blueCt++;
+        else if (pixelClass[i] === 2) redCt++;
+        else if (pixelClass[i] === 3) darkCt++;
+      }
+      console.log(
+        `[DRAW] canvas=${cw}×${ch}  blue(bottom)=${blueCt}  red(top)=${redCt}  overlap=${darkCt}`
+      );
+    }
   }
-  console.log(
-    `[DRAW] canvas=${cw}×${ch}  blue(bottom)=${blueCt}  red(top)=${redCt}  overlap=${darkCt}`
-  );
 
-  // Draw each class using fillRect grouped into horizontal runs.
-  _drawClass(ctx, pixelClass, 1, cw, ch, "rgb(0,100,200)");   // blue  — bottom
-  _drawClass(ctx, pixelClass, 2, cw, ch, "rgb(210,50,0)");    // red   — top
-  _drawClass(ctx, pixelClass, 3, cw, ch, "rgb(40,40,40)");    // dark  — overlap
+  // Classification is done — only NOW touch the visible canvas, so the gap
+  // between the background fill and the edge paint is as small as possible
+  // (a long gap is a white-flash window if UXP presents mid-frame).
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, cw, ch);
+
+  // Draw all classes in a single scan using horizontal-run fillRects.
+  const runsDrawn = _drawClassRuns(ctx, pixelClass, cw, ch);
+
+  // Targeted blank-frame diagnostic: entries exist but nothing was painted
+  // (e.g. every point clipped off-canvas). Throttled, never per-frame.
+  if (runsDrawn === 0) {
+    _blankFrameCount++;
+    const now = Date.now();
+    if (now - _lastBlankLogTime > 1000) {
+      _lastBlankLogTime = now;
+      console.warn(
+        `[DRAW] BLANK frame: entries present but 0 runs drawn ` +
+        `(count=${_blankFrameCount}, transform=${JSON.stringify(topTransform)})`
+      );
+    }
+  }
+}
+
+/**
+ * Return the cached class map (bottom edges marked as class 1) for the static
+ * reference layer, rebuilding only when the entry or canvas size changes.
+ */
+function _getBottomClassMap(bottomEntry, cw, ch) {
+  if (_bottomCache.entry === bottomEntry &&
+      _bottomCache.cw === cw && _bottomCache.ch === ch) {
+    return _bottomCache.cls;
+  }
+  const cls = new Uint8Array(cw * ch);
+  _classifyEdges(cls, cw, ch, bottomEntry, 1, null);
+  _bottomCache = { entry: bottomEntry, cw, ch, cls };
+  console.log(`[DRAW] rebuilt static bottom-layer class map (${cw}×${ch})`);
+  return cls;
 }
 
 function drawPreviewSmokeTest(canvas) {
@@ -235,83 +305,140 @@ function _countEdges(edges) {
 }
 
 /**
+ * Return a cached flat list of edge-pixel indices for an entry.
+ * Built once per entry (lazily, memoised on the entry object) so transform
+ * redraws iterate only actual edge points instead of rescanning the full
+ * w×h mask every frame.
+ */
+function _getEdgePoints(entry) {
+  if (entry.points) return entry.points;
+  const edges = entry.edges;
+  let n = 0;
+  for (let i = 0; i < edges.length; i++) if (edges[i]) n++;
+  const points = new Int32Array(n);
+  let j = 0;
+  for (let i = 0; i < edges.length; i++) if (edges[i]) points[j++] = i;
+  entry.points = points;
+  console.log(`[DRAW] cached ${n} edge point(s) for ${entry.w}×${entry.h} map`);
+  return points;
+}
+
+/**
  * Mark edge pixels from one layer into pixelClass[].
  *
  * pixelClass – Uint8Array, length cw*ch, 0 = unset
  * myClass    – 1 (bottom) or 2 (top)
  * transform  – { tx, ty, sx, sy } or null
  *
+ * Iterates the entry's cached edge-point list (not the full mask). Forward
+ * mapping leaves gaps when scaling up, so each transformed point is stamped
+ * as a small stampW×stampH block sized from the scale factors (clamped to 3)
+ * to keep lines visually continuous.
+ *
  * Overlap rule: if a pixel is already set to the OTHER class, it becomes 3.
  */
 function _classifyEdges(pixelClass, cw, ch, entry, myClass, transform) {
-  const { w, h, edges } = entry;
+  const { w, h } = entry;
+  const points = _getEdgePoints(entry);
 
   // Scale: edge-map coords → canvas pixel coords (usually 1:1)
   const scaleX = cw / w;
   const scaleY = ch / h;
 
-  const tx = (transform && transform.tx != null) ? transform.tx : 0;
-  const ty = (transform && transform.ty != null) ? transform.ty : 0;
-  const sx = (transform && transform.sx != null) ? transform.sx : 1;
-  const sy = (transform && transform.sy != null) ? transform.sy : 1;
+  let tx = (transform && transform.tx != null) ? transform.tx : 0;
+  let ty = (transform && transform.ty != null) ? transform.ty : 0;
+  let sx = (transform && transform.sx != null) ? transform.sx : 1;
+  let sy = (transform && transform.sy != null) ? transform.sy : 1;
+
+  // Defensive: never let a bad transform blank the layer.
+  if (!Number.isFinite(tx)) tx = 0;
+  if (!Number.isFinite(ty)) ty = 0;
+  if (!Number.isFinite(sx) || sx <= 0) sx = 1;
+  if (!Number.isFinite(sy) || sy <= 0) sy = 1;
+
   const hasTransform = (tx !== 0 || ty !== 0 || sx !== 1 || sy !== 1);
+  const halfW = w / 2;
+  const halfH = h / 2;
 
-  for (let ey = 0; ey < h; ey++) {
-    for (let ex = 0; ex < w; ex++) {
-      if (!edges[ey * w + ex]) continue; // not an edge pixel
+  // Stamp size: when the effective scale exceeds 1, neighbouring source
+  // pixels map >1px apart, so grow the drawn point to fill the gap.
+  // Clamped to 3px so edges never become blobs.
+  const stampW = Math.max(1, Math.min(3, Math.ceil(sx * scaleX)));
+  const stampH = Math.max(1, Math.min(3, Math.ceil(sy * scaleY)));
 
-      let px, py;
-      if (hasTransform) {
-        // Shift to centre, apply scale + translate, shift back.
-        const cx = ex - w / 2;
-        const cy = ey - h / 2;
-        const srcX = cx * sx + tx + w / 2;
-        const srcY = cy * sy + ty + h / 2;
-        px = Math.round(srcX * scaleX);
-        py = Math.round(srcY * scaleY);
-      } else {
-        px = Math.round(ex * scaleX);
-        py = Math.round(ey * scaleY);
+  for (let p = 0; p < points.length; p++) {
+    const idx0 = points[p];
+    const ex = idx0 % w;
+    const ey = (idx0 - ex) / w;
+
+    let px, py;
+    if (hasTransform) {
+      // Shift to centre, apply scale + translate, shift back.
+      const srcX = (ex - halfW) * sx + tx + halfW;
+      const srcY = (ey - halfH) * sy + ty + halfH;
+      px = Math.round(srcX * scaleX);
+      py = Math.round(srcY * scaleY);
+    } else {
+      px = Math.round(ex * scaleX);
+      py = Math.round(ey * scaleY);
+    }
+
+    // Stamp a stampW×stampH block at (px, py), clipped to the canvas.
+    for (let dy = 0; dy < stampH; dy++) {
+      const yy = py + dy;
+      if (yy < 0 || yy >= ch) continue;
+      const rowBase = yy * cw;
+      for (let dx = 0; dx < stampW; dx++) {
+        const xx = px + dx;
+        if (xx < 0 || xx >= cw) continue;
+
+        const idx = rowBase + xx;
+        const existing = pixelClass[idx];
+        if (existing === 0) {
+          pixelClass[idx] = myClass;       // first writer
+        } else if (existing !== myClass && existing !== 3) {
+          pixelClass[idx] = 3;             // two different layers → overlap
+        }
       }
-
-      // Clip to canvas
-      if (px < 0 || px >= cw || py < 0 || py >= ch) continue;
-
-      const idx = py * cw + px;
-      const existing = pixelClass[idx];
-
-      if (existing === 0) {
-        pixelClass[idx] = myClass;          // first writer
-      } else if (existing !== myClass) {
-        pixelClass[idx] = 3;               // two different layers → overlap
-      }
-      // existing === myClass → already set, leave it
     }
   }
 }
 
+const _CLASS_STYLES = {
+  1: "rgb(0,100,200)", // blue  — bottom
+  2: "rgb(210,50,0)",  // red   — top
+  3: "rgb(40,40,40)",  // dark  — overlap
+};
+
 /**
- * Paint all pixels of targetClass using horizontal-run-length fillRect calls.
- * Grouping consecutive pixels in each row into one wider rect reduces draw calls.
+ * Paint every non-zero class in ONE scan of the class map, emitting a
+ * fillRect per horizontal run of same-class pixels. (The previous version
+ * scanned the full map once per class — three scans per frame.)
+ * fillRect + fillStyle are the only canvas APIs used: both proven in UXP.
+ * Returns the number of runs (fillRect calls) issued.
  */
-function _drawClass(ctx, pixelClass, targetClass, cw, ch, style) {
-  ctx.fillStyle = style;
+function _drawClassRuns(ctx, pixelClass, cw, ch) {
+  let currentStyle = null;
+  let runs = 0;
   for (let y = 0; y < ch; y++) {
-    let runStart = -1;
-    for (let x = 0; x < cw; x++) {
-      if (pixelClass[y * cw + x] === targetClass) {
-        if (runStart === -1) runStart = x;
-      } else {
-        if (runStart !== -1) {
-          ctx.fillRect(runStart, y, x - runStart, 1);
-          runStart = -1;
-        }
+    const rowBase = y * cw;
+    let x = 0;
+    while (x < cw) {
+      const c = pixelClass[rowBase + x];
+      if (c === 0) { x++; continue; }
+      let end = x + 1;
+      while (end < cw && pixelClass[rowBase + end] === c) end++;
+      const style = _CLASS_STYLES[c];
+      if (style !== currentStyle) {
+        ctx.fillStyle = style;
+        currentStyle = style;
       }
-    }
-    if (runStart !== -1) {
-      ctx.fillRect(runStart, y, cw - runStart, 1);
+      ctx.fillRect(x, y, end - x, 1);
+      runs++;
+      x = end;
     }
   }
+  return runs;
 }
 
 module.exports = { drawPair, drawPreviewSmokeTest, runFakeEdgePreviewDiagnostic };

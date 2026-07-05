@@ -118,13 +118,13 @@ body {
   white-space: nowrap;
 }
 
-/* Canvas styling: JS will control the visual size, CSS keeps it framed.
+/* Canvas styling: intrinsic size (canvas.width/height) matches the edge map;
+   JS sets style.width/height to fit the card while preserving aspect ratio.
+   No fixed CSS size here — a fixed 300×200 box crops/stretches real previews.
    White background: the draw code always pre-fills the bitmap with white,
    so this CSS value is a belt-and-suspenders fallback only. */
 #previewCanvas {
   display: block;
-  width: 300px;
-  height: 200px;
   border: 1px solid #888;
   border-radius: 4px;
   margin-top: 8px;

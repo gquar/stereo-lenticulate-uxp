@@ -90,7 +90,22 @@ function getTransform(layerId) {
 }
 
 function _setTransform(layerId, t) {
+  // Reject invalid transforms outright: a NaN/zero/negative value would make
+  // every edge pixel clip out and blank the preview mid-drag.
+  if (!Number.isFinite(t.tx) || !Number.isFinite(t.ty) ||
+      !Number.isFinite(t.sx) || t.sx <= 0 ||
+      !Number.isFinite(t.sy) || t.sy <= 0) {
+    console.warn("[TRANSFORM] rejected invalid transform:", JSON.stringify(t));
+    return;
+  }
   transformsByLayer[layerId] = t;
+}
+
+/** True if val is a usable scale factor (finite and > 0). Logs rejections. */
+function _isValidScale(val) {
+  if (Number.isFinite(val) && val > 0) return true;
+  console.warn("[TRANSFORM] rejected invalid scale input:", val);
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -416,6 +431,101 @@ function _computeTargetSize(docW, docH, maxLongSide) {
 // ---------------------------------------------------------------------------
 
 /**
+ * Set the canvas CSS display size to fit the preview card while preserving
+ * the edge map's aspect ratio. Intrinsic size (canvas.width/height) is set by
+ * the caller and always equals the edge-map dimensions; CSS only scales the
+ * displayed box.
+ */
+function _updateCanvasDisplaySize(canvas, mapW, mapH) {
+  if (!canvas || !canvas.style || !mapW || !mapH) return;
+
+  // Available width inside the preview card (fall back to the map width).
+  let availW = mapW;
+  const parent = canvas.parentElement;
+  if (parent && parent.clientWidth > 0) {
+    // Subtract card padding already accounted for by clientWidth; small margin
+    // keeps the border from touching the card edge.
+    availW = parent.clientWidth - 2;
+  }
+
+  const displayW = Math.max(1, Math.min(mapW, availW));
+  const displayH = Math.max(1, Math.round(displayW * mapH / mapW));
+  canvas.style.width  = `${displayW}px`;
+  canvas.style.height = `${displayH}px`;
+
+  console.log(
+    `[REAL] canvas sizing: intrinsic=${canvas.width}×${canvas.height} ` +
+    `map=${mapW}×${mapH} display=${displayW}×${displayH}px (avail=${availW}px)`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Redraw scheduling — coalesce rapid slider/nudge events into one redraw.
+// ---------------------------------------------------------------------------
+
+let _redrawPending   = false;
+let _redrawCoalesced = 0;
+let _lastRedrawLog   = 0;
+
+// Drag-preview state (Option B: freeze canvas during drag, one full redraw
+// on release/idle). The visible canvas is NEVER repainted while the user is
+// actively dragging — the previous good frame stays on screen, so no white
+// blank flashes are possible mid-drag.
+let _isInteracting = false;
+let _dragIdleTimer = null;
+const DRAG_IDLE_MS = 150;
+
+/**
+ * Called on every slider/nudge input during interaction. Updates nothing on
+ * the canvas; just (re)arms an idle timer. The full-quality redraw runs once,
+ * with the latest transform, after DRAG_IDLE_MS of no input or on release.
+ */
+function deferPreviewRedraw() {
+  if (!_isInteracting) {
+    _isInteracting = true;
+    console.log("[REDRAW] interaction started — canvas frozen, full redraw deferred");
+  }
+  if (_dragIdleTimer) clearTimeout(_dragIdleTimer);
+  _dragIdleTimer = setTimeout(() => _finalizePreviewRedraw("idle"), DRAG_IDLE_MS);
+}
+
+/** Run the single full-quality redraw with the latest stored transform. */
+function _finalizePreviewRedraw(source) {
+  if (_dragIdleTimer) { clearTimeout(_dragIdleTimer); _dragIdleTimer = null; }
+  if (!_isInteracting) return; // already finalized (e.g. idle fired before release)
+  _isInteracting = false;
+  console.log(`[REDRAW] final redraw (${source})`);
+  schedulePreviewRedraw(); // coalesced, cache-only, reads latest transform
+}
+
+/**
+ * Request a cache-only redraw of the current pair. Multiple calls within one
+ * frame collapse into a single _redrawCurrent(). No PS API calls involved.
+ */
+function schedulePreviewRedraw() {
+  if (_redrawPending) { _redrawCoalesced++; return; }
+  _redrawPending = true;
+
+  const flush = () => {
+    _redrawPending = false;
+    // Throttled: at most one coalescing summary per second during drags.
+    const now = Date.now();
+    if (_redrawCoalesced > 0 && now - _lastRedrawLog > 1000) {
+      _lastRedrawLog = now;
+      console.log(`[REDRAW] coalescing active (${_redrawCoalesced} event(s) skipped this frame)`);
+    }
+    _redrawCoalesced = 0;
+    _redrawCurrent();
+  };
+
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(flush);
+  } else {
+    setTimeout(flush, 16);
+  }
+}
+
+/**
  * Synchronous redraw using whatever is already in the cache.
  * No async, no PS API calls.
  */
@@ -476,14 +586,7 @@ async function renderCurrentPair() {
       canvas.width  = refEntry.w;
       canvas.height = refEntry.h;
     }
-    // The fake edge diagnostic pins canvas.style to 300×200 px; clear that so
-    // the real preview isn't displayed stretched/cropped.
-    if (canvas.style && (canvas.style.width || canvas.style.height)) {
-      console.log("[REAL] clearing canvas.style size left by fake diagnostic:",
-        canvas.style.width, canvas.style.height);
-      canvas.style.width  = "";
-      canvas.style.height = "";
-    }
+    _updateCanvasDisplaySize(canvas, refEntry.w, refEntry.h);
     const dimsEl = document.getElementById("canvasDims");
     if (dimsEl) dimsEl.textContent = `Preview: ${refEntry.w}×${refEntry.h}`;
   }
@@ -604,6 +707,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---- Scale sliders ----
   _wireSlider("scaleX", (val) => {
     if (pairs.length === 0) return;
+    if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sx: val };
     if (scaleLinked) {
@@ -611,11 +715,12 @@ document.addEventListener("DOMContentLoaded", () => {
       _setSlidersTo(val, val);
     }
     _setTransform(layerId, t);
-    renderCurrentPair();
+    deferPreviewRedraw();
   });
 
   _wireSlider("scaleY", (val) => {
     if (pairs.length === 0) return;
+    if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sy: val };
     if (scaleLinked) {
@@ -623,7 +728,13 @@ document.addEventListener("DOMContentLoaded", () => {
       _setSlidersTo(val, val);
     }
     _setTransform(layerId, t);
-    renderCurrentPair();
+    deferPreviewRedraw();
+  });
+
+  // Slider release ("change" fires when the drag ends) → immediate final redraw.
+  ["scaleX", "scaleY"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", () => _finalizePreviewRedraw("release"));
   });
 
   // ---- Scale link toggle ----
@@ -694,15 +805,20 @@ function _nudge(dx, dy) {
   if (pairs.length === 0) { setStatus("Load layers first."); return; }
   const layerId = pairs[currentPairIndex].top.id;
   const t = getTransform(layerId);
+  // Rapid nudge clicks coalesce the same way as slider drags: state updates
+  // immediately, one full redraw after a short idle.
   _setTransform(layerId, { ...t, tx: t.tx + dx, ty: t.ty + dy });
-  renderCurrentPair();
+  deferPreviewRedraw();
 }
 
 function _setSlidersTo(sx, sy) {
   const slX = document.getElementById("scaleX");
   const slY = document.getElementById("scaleY");
-  if (slX) slX.value = sx;
-  if (slY) slY.value = sy;
+  // Only write when the value actually differs: programmatic .value writes to
+  // Spectrum sliders trigger component re-render work on every drag event,
+  // and writing to the slider currently being dragged fights the drag.
+  if (slX && parseFloat(slX.value) !== sx) slX.value = sx;
+  if (slY && parseFloat(slY.value) !== sy) slY.value = sy;
 }
 
 // ---------------------------------------------------------------------------
