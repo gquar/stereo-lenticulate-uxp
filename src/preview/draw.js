@@ -143,9 +143,96 @@ function drawPreviewSmokeTest(canvas) {
   return true;
 }
 
+function runFakeEdgePreviewDiagnostic(canvas) {
+  console.log("[FAKE_EDGE] previewCanvas found:", !!canvas);
+  if (!canvas) return false;
+
+  const w = 300;
+  const h = 200;
+  canvas.width = w;
+  canvas.height = h;
+  if (canvas.style) {
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+  }
+
+  const bottomEdges = new Uint8Array(w * h);
+  const topEdges = new Uint8Array(w * h);
+
+  _drawVerticalEdge(bottomEdges, w, h, 80);
+  _drawDiagonalEdge(bottomEdges, w, h, false);
+  _drawRectEdge(bottomEdges, w, h, 42, 38, 116, 82);
+
+  _drawHorizontalEdge(topEdges, w, h, 100);
+  _drawDiagonalEdge(topEdges, w, h, true);
+  _drawRectEdge(topEdges, w, h, 72, 64, 146, 108);
+
+  const bottomEntry = { w, h, edges: bottomEdges };
+  const topEntry = { w, h, edges: topEdges };
+  const transform = { tx: 0, ty: 0, sx: 1, sy: 1 };
+  const bottomCount = _countEdges(bottomEdges);
+  const topCount = _countEdges(topEdges);
+
+  console.log(`[FAKE_EDGE] dimensions: ${w}x${h}`);
+  console.log(`[FAKE_EDGE] bottom edge count: ${bottomCount}`);
+  console.log(`[FAKE_EDGE] top edge count: ${topCount}`);
+
+  try {
+    drawPair(canvas, bottomEntry, topEntry, transform);
+    console.log("[FAKE_EDGE] drawPair completed.");
+    return true;
+  } catch (err) {
+    console.error("[FAKE_EDGE] drawPair failed:", err);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
+
+function _setEdge(edges, w, h, x, y) {
+  if (x < 0 || x >= w || y < 0 || y >= h) return;
+  edges[y * w + x] = 255;
+}
+
+function _drawVerticalEdge(edges, w, h, x) {
+  for (let y = 18; y < h - 18; y++) {
+    _setEdge(edges, w, h, x, y);
+  }
+}
+
+function _drawHorizontalEdge(edges, w, h, y) {
+  for (let x = 18; x < w - 18; x++) {
+    _setEdge(edges, w, h, x, y);
+  }
+}
+
+function _drawDiagonalEdge(edges, w, h, reverse) {
+  for (let y = 0; y < h; y++) {
+    const x = Math.round((y / (h - 1)) * (w - 1));
+    _setEdge(edges, w, h, reverse ? w - 1 - x : x, y);
+  }
+}
+
+function _drawRectEdge(edges, w, h, x0, y0, x1, y1) {
+  for (let x = x0; x <= x1; x++) {
+    _setEdge(edges, w, h, x, y0);
+    _setEdge(edges, w, h, x, y1);
+  }
+  for (let y = y0; y <= y1; y++) {
+    _setEdge(edges, w, h, x0, y);
+    _setEdge(edges, w, h, x1, y);
+  }
+}
+
+function _countEdges(edges) {
+  let count = 0;
+  for (let i = 0; i < edges.length; i++) {
+    if (edges[i]) count++;
+  }
+  return count;
+}
 
 /**
  * Mark edge pixels from one layer into pixelClass[].
@@ -227,4 +314,4 @@ function _drawClass(ctx, pixelClass, targetClass, cw, ch, style) {
   }
 }
 
-module.exports = { drawPair, drawPreviewSmokeTest };
+module.exports = { drawPair, drawPreviewSmokeTest, runFakeEdgePreviewDiagnostic };

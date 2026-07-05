@@ -32,7 +32,6 @@ entrypoints.setup({
         // If DOM is already ready, react to document switches.
         if (domReady) {
           _checkDocumentChanged();
-          setTimeout(() => _runCanvasSmokeTest("panel show"), 0);
         }
       },
     },
@@ -232,6 +231,13 @@ async function _precomputeAllEdges() {
         try {
           const entry = await _fetchLayerEdges(layer.id, docDims, psLayers);
           edgeCache.set(layer.id, entry.w, entry.h, entry.edges);
+          // [REAL] Cache result — verify round-trip immediately.
+          const verify = edgeCache.get(layer.id);
+          console.log(
+            `[REAL] cache set layerId=${layer.id} "${layer.name}": ` +
+            `retrievable=${!!verify}` +
+            (verify ? ` dims=${verify.w}×${verify.h} len=${verify.edges.length}` : "")
+          );
         } catch (err) {
           console.error(`[MAIN] Edge compute failed for "${layer.name}" (id=${layer.id}):`, err);
           setStatus(`Error on "${layer.name}" — see console. Continuing…`);
@@ -246,13 +252,20 @@ async function _precomputeAllEdges() {
 
   // Report edge counts in the status bar so we can see if detection worked
   // without needing the developer console.
+  let anyEmpty = false;
   const summary = loadedLayers.map(l => {
     const e = edgeCache.get(l.id);
-    if (!e) return `"${l.name}":MISS`;
+    if (!e) { anyEmpty = true; return `"${l.name}":MISS`; }
     const ct = e.edges.filter(v => v).length;
+    if (ct === 0) anyEmpty = true;
     return `"${l.name}":${ct}px`;
   }).join("  ");
-  setStatus(`${pairs.length} pair(s) ready. Edges → ${summary}`);
+  if (anyEmpty) {
+    console.warn("[REAL] One or more edge maps are empty or missing:", summary);
+    setStatus("Real edge map is empty for one or more layers; check console diagnostics.");
+  } else {
+    setStatus(`${pairs.length} pair(s) ready. Edges → ${summary}`);
+  }
 }
 
 /** Compute and cache edges for one layer if not already cached (must be called inside executeAsModal). */
@@ -293,8 +306,13 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
     ? _computeTargetSize(docDims.width, docDims.height, 512)
     : { width: 512, height: 512 };
 
+  // [REAL] 1. Layer identity
+  const layerInfo = loadedLayers.find(l => l.id === layerId) || {};
   console.log(
-    `[MAIN] getPixels (isolation): layerId=${layerId}, target=${targetSize.width}×${targetSize.height}`
+    `[REAL] Layer: id=${layerId} name="${layerInfo.name || "?"}" kind=${layerInfo.kind || "?"}`
+  );
+  console.log(
+    `[REAL] getPixels (isolation): layerId=${layerId}, target=${targetSize.width}×${targetSize.height}`
   );
 
   // Save visibility of all loaded layers, then show ONLY the target.
@@ -316,7 +334,7 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
       applyAlpha:    false,
     });
   } catch (err) {
-    console.error(`[MAIN] getPixels failed for layerId=${layerId}:`, err);
+    console.error(`[REAL] getPixels FAILED for layerId=${layerId}:`, err);
     throw err;
   } finally {
     // Always restore original visibility state.
@@ -329,33 +347,52 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
   const w = imageData.width;
   const h = imageData.height;
 
+  // [REAL] 2. Pixel extraction result
+  console.log(`[REAL] getPixels OK: layerId=${layerId} returned ${w}×${h}`);
+
   // getData() may return ArrayBuffer or Uint8Array depending on UXP/PS version.
   const rawBuffer = await imageData.getData();
   const rawData   = (rawBuffer instanceof Uint8Array) ? rawBuffer : new Uint8Array(rawBuffer);
   imageData.dispose();
+  console.log(
+    `[REAL] rawData length=${rawData.length} ` +
+    `(expected ${w * h * 3} for RGB / ${w * h * 4} for RGBA); imageData disposed=true`
+  );
 
   const numChannels = Math.round(rawData.length / (w * h));
   if (!rawData.length || numChannels < 1) {
     throw new Error(`getPixels returned empty data: ${w}×${h} bytes=${rawData.length}`);
   }
 
-  // Sample pixels to diagnose: shown in status bar so we don't need the dev console.
-  let minV = 255, maxV = 0, sampleSum = 0;
-  const sampleN = Math.min(rawData.length, 3000);
-  for (let i = 0; i < sampleN; i++) {
+  // [REAL] 3. Pixel data summary (full-buffer scan — cheap at ≤512×512×4).
+  let minV = 255, maxV = 0, sum = 0, nonzero = 0;
+  for (let i = 0; i < rawData.length; i++) {
     const v = rawData[i];
     if (v < minV) minV = v;
     if (v > maxV) maxV = v;
-    sampleSum += v;
+    if (v !== 0) nonzero++;
+    sum += v;
   }
-  const avgV = Math.round(sampleSum / sampleN);
-  const pixelInfo = `${w}×${h} ch=${numChannels} min=${minV} max=${maxV} avg=${avgV}`;
-  console.log(`[MAIN] Pixel sample for layerId=${layerId}: ${pixelInfo}`);
+  const avgV = Math.round(sum / rawData.length);
+  const pixelInfo =
+    `${w}×${h} ch=${numChannels} min=${minV} max=${maxV} avg=${avgV} ` +
+    `nonzero=${nonzero}/${rawData.length}`;
+  console.log(`[REAL] Pixel summary layerId=${layerId}: ${pixelInfo}`);
+  console.log(`[REAL] First 16 bytes:`, Array.from(rawData.slice(0, 16)).join(","));
+  if (minV === maxV) {
+    console.warn(`[REAL] Pixel buffer is FLAT (all values=${minV}) — edges will be empty.`);
+  }
   setStatus(`Pixels: ${pixelInfo}`);
 
-  const edges  = edgesModule.computeEdges(rawData, w, h, 0.05);
+  // [REAL] 4. Edge computation result
+  const TOP_PERCENT = 0.05;
+  const edges  = edgesModule.computeEdges(rawData, w, h, TOP_PERCENT);
   const edgeCt = edges.filter(v => v).length;
-  console.log(`[MAIN] Edge map for layerId=${layerId}: ${edgeCt} edge pixels`);
+  const edgePct = (100 * edgeCt / edges.length).toFixed(2);
+  console.log(
+    `[REAL] Edge map layerId=${layerId}: ${w}×${h} len=${edges.length} ` +
+    `edges=${edgeCt} (${edgePct}%) topPercent=${TOP_PERCENT} zero=${edgeCt === 0}`
+  );
   return { w, h, edges };
 }
 
@@ -439,11 +476,42 @@ async function renderCurrentPair() {
       canvas.width  = refEntry.w;
       canvas.height = refEntry.h;
     }
+    // The fake edge diagnostic pins canvas.style to 300×200 px; clear that so
+    // the real preview isn't displayed stretched/cropped.
+    if (canvas.style && (canvas.style.width || canvas.style.height)) {
+      console.log("[REAL] clearing canvas.style size left by fake diagnostic:",
+        canvas.style.width, canvas.style.height);
+      canvas.style.width  = "";
+      canvas.style.height = "";
+    }
     const dimsEl = document.getElementById("canvasDims");
     if (dimsEl) dimsEl.textContent = `Preview: ${refEntry.w}×${refEntry.h}`;
   }
 
-  drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
+  // [REAL] drawPair input diagnostics
+  const bCt = bottomEntry ? bottomEntry.edges.filter(v => v).length : null;
+  const tCt = topEntry    ? topEntry.edges.filter(v => v).length    : null;
+  console.log(
+    `[REAL] drawPair input: pair=${currentPairIndex + 1}/${pairs.length} ` +
+    `bottom(id=${pair.bottom.id} "${pair.bottom.name}") ` +
+    `top(id=${pair.top.id} "${pair.top.name}")`
+  );
+  console.log(
+    `[REAL]   bottomEntry=${bottomEntry ? `${bottomEntry.w}×${bottomEntry.h} edges=${bCt}` : "MISS"} ` +
+    `topEntry=${topEntry ? `${topEntry.w}×${topEntry.h} edges=${tCt}` : "MISS"} ` +
+    `transform=${JSON.stringify(topTransform)}`
+  );
+  if ((bottomEntry && bCt === 0) || (topEntry && tCt === 0)) {
+    setStatus("Real edge map is empty for one or more layers; check console diagnostics.");
+  }
+
+  try {
+    drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
+    console.log("[REAL] drawPair completed.");
+  } catch (err) {
+    console.error("[REAL] drawPair threw:", err);
+    setStatus("drawPair failed — see console.");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -483,19 +551,21 @@ function _docDimValue(val) {
   return (typeof val === "object" && val !== null && "value" in val) ? val.value : val;
 }
 
-function _runCanvasSmokeTest(source) {
-  console.log(`[SMOKE] running preview canvas smoke test from ${source}`);
+// Debug-only helper (Phase 3D). Not called during normal startup.
+// Run manually from the UDT console: _runFakeEdgePreviewDiagnostic("manual")
+function _runFakeEdgePreviewDiagnostic(source) {
+  console.log(`[FAKE_EDGE] running fake edge preview diagnostic from ${source}`);
   const canvas = document.getElementById("previewCanvas");
-  const ok = drawModule.drawPreviewSmokeTest(canvas);
+  const ok = drawModule.runFakeEdgePreviewDiagnostic(canvas);
   const dimsEl = document.getElementById("canvasDims");
   if (dimsEl) {
     dimsEl.textContent = ok && canvas
-      ? `Smoke: ${canvas.width}×${canvas.height}`
-      : "Smoke: failed";
+      ? `Fake edges: ${canvas.width}×${canvas.height}`
+      : "Fake edges: failed";
   }
   setStatus(ok
-    ? `Canvas smoke test complete (${source}).`
-    : `Canvas smoke test failed (${source}).`);
+    ? `Fake edge preview diagnostic complete (${source}).`
+    : `Fake edge preview diagnostic failed (${source}).`);
 }
 
 // ---------------------------------------------------------------------------
@@ -600,8 +670,8 @@ document.addEventListener("DOMContentLoaded", () => {
   updatePairLabel();
   refreshLayerList(); // reads active doc, sets final status message
 
-  // Temporary Phase 3C smoke test: verifies the panel canvas can draw at startup.
-  _runCanvasSmokeTest("DOMContentLoaded");
+  // Opaque placeholder until real layers are loaded.
+  drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
 });
 
 // ---------------------------------------------------------------------------
