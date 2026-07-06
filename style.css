@@ -1,91 +1,221 @@
+/* Stereo Lenticulate — two-column panel skeleton.
+   UXP plugin panels composite against the live Photoshop document, so every
+   layer that could be transparent gets an explicit opaque background —
+   otherwise transparent regions show the document underneath ("hole punch"). */
+
 html, body {
+  /* The UXP host applies its own display:flex to <html> (not set by this
+     stylesheet — confirmed by inspection). Force block so our percentage/
+     fixed sizing assumptions aren't fighting a flex containing block. */
+  display: block;
+  width: 100%;
   height: 100%;
+  min-width: 720px;
+  min-height: 520px;
   margin: 0;
-  /* UXP plugin panels composite against the live Photoshop document.
-     An explicit opaque background prevents any "see-through hole" effect
-     where transparent HTML regions would show the document underneath. */
   background-color: #2d2d2d;
+  color: #f0f0f0;
+  font-size: 12px;
 }
 
 body {
-  color: white;
-  padding: 12px 16px;
+  box-sizing: border-box;
+  overflow: hidden; /* no page-level scrolling */
+}
+
+*, *::before, *::after {
   box-sizing: border-box;
 }
 
-/* App layout: scrollable content + always-visible apply bar */
+/* ---------------------------------------------------------------------
+   App shell: header / main / footer, no scrolling at this level.
+   --------------------------------------------------------------------- */
 #app {
-  height: 100%;
+  /* UXP's layout engine has no CSS Grid support: display:grid is dropped and
+     the container can collapse unexpectedly. Flex only. */
   display: flex;
   flex-direction: column;
+  /* Neither height:100% nor position:fixed+inset:0 resolved to a nonzero
+     size in this UXP host. CSS-only sizing is unreliable here, so #app now
+     sits in normal flow with an explicit px fallback size, and
+     _sizeAppToPanel() in main.js overwrites width/height from document.body's
+     real rect at runtime. */
+  position: relative;
+  width: 720px;   /* fallback only; JS overrides on DOMContentLoaded */
+  height: 520px;  /* fallback only; JS overrides on DOMContentLoaded */
+  min-width: 720px;
+  min-height: 520px;
+  overflow: hidden;
+  background-color: #2d2d2d;
 }
 
-#content {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding-bottom: 8px;
-}
-
-#applyBar {
-  flex: 0 0 auto;
-  padding-top: 8px;
-  border-top: 1px solid #444;
+/* ---- Header --------------------------------------------------------- */
+#appHeader {
+  flex: 0 0 32px; /* fixed header row (was grid-template-rows 32px) */
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-bottom: 1px solid #444;
   background: rgba(0, 0, 0, 0.15);
+  overflow: hidden;
 }
 
-/* Card look for each section */
-.card {
-  border: 1px solid #808080;
-  border-radius: 6px;
-  padding: 12px;
-  margin: 12px 0;
+#appTitle {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
-/* Horizontal row layout for buttons */
+#docInfo {
+  flex: 1 1 auto;
+  color: #999;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#statusIndicator {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+}
+
+#statusDot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #6fc46f;
+}
+
+#statusText {
+  font-size: 11px;
+  color: #ccc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Main: fluid preview + fixed control column ---------------------- */
+#main {
+  display: flex; /* UXP: no grid — fluid preview + fixed 264px control column */
+  flex: 1 1 auto;
+  gap: 12px;
+  min-height: 0; /* required so flex children can shrink instead of overflowing */
+  padding: 8px 12px;
+  overflow: hidden;
+}
+
+/* Preview pane: out of scroll flow, canvas centered and aspect-fit.
+   Opaque background so there is never a transparent gap around the canvas. */
+#previewPane {
+  flex: 1 1 auto; /* fluid column (was grid 1fr) */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  background: #232323;
+  border: 1px solid #444;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+#previewCanvas {
+  display: block;
+  /* Intrinsic size stays at the edge-map dimensions (set by main.js);
+     CSS width/height are computed by _updateCanvasDisplaySize() to fit
+     this pane while preserving aspect ratio. No fixed size here. */
+  max-width: 100%;
+  max-height: 100%;
+  background: #ffffff; /* fallback only — draw.js always fills opaque itself */
+}
+
+/* ---- Control column ---------------------------------------------------- */
+#controls {
+  flex: 0 0 264px; /* fixed column (was grid 264px) */
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden; /* the column itself never scrolls */
+  min-height: 0;
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.section {
+  flex: 0 0 auto;
+}
+
+.section + .section {
+  border-top: 1px solid #444;
+  padding-top: 10px;
+}
+
+.sectionLabel {
+  margin: 0 0 6px 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #999;
+}
+
+.soon {
+  font-weight: 400;
+  text-transform: none;
+  color: #777;
+}
+
+.fieldLabel {
+  font-size: 11px;
+  color: #ccc;
+  flex: 0 0 auto;
+}
+
+.hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 10px;
+  color: #888;
+}
+
+/* Generic row layout for controls */
 .row {
   display: flex;
-  gap: 8px;
-  margin-top: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
+  margin-top: 6px;
 }
 
-/* Row variant: space between left/right content */
 .rowBetween {
   justify-content: space-between;
-  align-items: baseline;
 }
 
-/* 2x2-ish button grid for nudges */
-.grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(40px, 1fr));
-  gap: 8px;
-  max-width: 200px;
-  margin-top: 8px;
+.row:first-of-type {
+  margin-top: 0;
 }
 
-/* Layer checklist --------------------------------------------------------- */
-
-/* Scrollable container that holds the checkbox rows */
+/* Source layer checklist — the ONLY internally-scrolling element */
 .layerChecklist {
-  max-height: 180px;
+  max-height: 140px;
   overflow-y: auto;
-  margin: 8px 0;
   border: 1px solid #555;
   border-radius: 4px;
   padding: 4px;
   background: rgba(0, 0, 0, 0.12);
 }
 
-/* Empty / loading placeholder text inside the checklist */
 .layerListEmpty {
   margin: 6px 4px;
   font-size: 11px;
   color: #888;
 }
 
-/* One row per layer: checkbox + name */
 .layerItem {
   display: flex;
   align-items: center;
@@ -94,8 +224,6 @@ body {
   cursor: pointer;
   border-radius: 3px;
   width: 100%;
-  box-sizing: border-box;
-  /* Explicit color so UXP's label user-agent styles don't override us. */
   color: #f0f0f0;
 }
 
@@ -118,16 +246,169 @@ body {
   white-space: nowrap;
 }
 
-/* Canvas styling: intrinsic size (canvas.width/height) matches the edge map;
-   JS sets style.width/height to fit the card while preserving aspect ratio.
-   No fixed CSS size here — a fixed 300×200 box crops/stretches real previews.
-   White background: the draw code always pre-fills the bitmap with white,
-   so this CSS value is a belt-and-suspenders fallback only. */
-#previewCanvas {
-  display: block;
-  border: 1px solid #888;
-  border-radius: 4px;
-  margin-top: 8px;
-  background: #ffffff;
+/* Pair navigation label */
+#pairLabel {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 11px;
+  color: #ddd;
+}
+
+/* Nudge cluster: compact 4-button row instead of a bulky 2x2 grid */
+.nudgeCluster {
+  display: flex;
+  gap: 4px;
+}
+
+.nudgeCluster sp-button {
+  min-width: 28px;
+}
+
+/* Scale sliders: native <input type="range"> for perf + a Photoshop-flatter
+   look (Spectrum's sp-slider ships a shadow-DOM circular thumb that cannot
+   be restyled). Fixed-width value readout so digits changing never reflows
+   the row. */
+.scaleSlider {
+  flex: 1 1 auto;
+  min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  border-radius: 2px;
+  background: #555;
+  outline: none;
+}
+
+.scaleSlider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #4d94ff;
+  cursor: pointer;
+  border: none;
+}
+
+.scaleSlider::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  background: #4d94ff;
+  cursor: pointer;
+  border: none;
+}
+
+.sliderVal {
+  flex: 0 0 auto;
+  width: 34px;
+  text-align: right;
+  font-size: 11px;
+  color: #ccc;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Lenticulate placeholder: compact collapsed dropdown ---------------
+   Flex throughout (UXP: no CSS Grid). Constrained to the control column:
+   min-width:0 + overflow:hidden so it can never spill into the footer. */
+.lenticulate-section {
+  min-width: 0;
   max-width: 100%;
+  overflow: hidden;
+}
+
+.lentSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.lentSummary .sectionLabel {
+  margin: 0;
+}
+
+.lentChevron {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #888;
+}
+
+.lenticulate-body {
+  display: flex; /* UXP: no grid */
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 100%;
+  opacity: 0.55; /* disabled placeholder look (was .sectionDisabled) */
+}
+
+.lenticulate-body.collapsed {
+  display: none;
+}
+
+.param-row {
+  display: flex; /* UXP: no grid — fixed 56px label + fluid field */
+  align-items: center;
+  gap: 8px;
+}
+
+.param-row .fieldLabel {
+  flex: 0 0 56px;
+}
+
+.param-row .numField {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+
+/* Lenticulate placeholder number fields */
+.numField {
+  background: #1e1e1e;
+  border: 1px solid #555;
+  border-radius: 3px;
+  color: #ccc;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.numField:disabled {
+  color: #777;
+  cursor: not-allowed;
+}
+
+/* ---- Footer / action bar ---------------------------------------------- */
+#appFooter {
+  flex: 0 0 44px; /* fixed footer row (was grid-template-rows 44px) */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  border-top: 1px solid #444;
+  background: rgba(0, 0, 0, 0.15);
+}
+
+#canvasDims {
+  font-size: 11px;
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Narrow-dock fallback: stack preview above controls --------------- */
+@media (max-width: 560px) {
+  #main {
+    flex-direction: column; /* UXP: no grid */
+  }
+  #previewPane {
+    flex: 1 1 auto;
+    min-height: 180px;
+  }
+  #controls {
+    flex: 0 0 auto;
+  }
 }

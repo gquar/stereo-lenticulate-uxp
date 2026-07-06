@@ -1,6 +1,5 @@
 // main.js  — Orchestration only.
 // All domain logic lives in src/ modules.
-console.log("main.js loaded");
 
 "use strict";
 
@@ -73,6 +72,22 @@ function setStatus(msg) {
   const el = document.getElementById("statusText");
   if (el) el.textContent = msg;
   console.log("[STATUS]", msg);
+}
+
+/** Refresh the header's doc name/dimensions readout (inert display only). */
+function _updateDocInfo() {
+  const el = document.getElementById("docInfo");
+  if (!el) return;
+  try {
+    const doc = app.activeDocument;
+    if (!doc) { el.textContent = "No document loaded."; return; }
+    const dims = getActiveDocDimensions();
+    el.textContent = dims
+      ? `${doc.name} · ${dims.width}×${dims.height}`
+      : doc.name;
+  } catch (e) {
+    el.textContent = "No document loaded.";
+  }
 }
 
 function updatePairLabel() {
@@ -156,6 +171,7 @@ function refreshLayerList() {
 
   availableLayers = layersModule.fetchPermittedLayers();
   uiModule.renderLayerChecklist(availableLayers, containerEl);
+  _updateDocInfo();
 
   if (availableLayers.length > 0) {
     setStatus(
@@ -198,6 +214,7 @@ async function onLoadSelectedLayers() {
 
   uiModule.setLoadedInfo(loadedLayers.length);
   updatePairLabel();
+  _updateDocInfo();
 
   // Console summary
   console.log("[MAIN] Loaded layers (index 0 = bottommost):");
@@ -439,23 +456,25 @@ function _computeTargetSize(docW, docH, maxLongSide) {
 function _updateCanvasDisplaySize(canvas, mapW, mapH) {
   if (!canvas || !canvas.style || !mapW || !mapH) return;
 
-  // Available width inside the preview card (fall back to the map width).
+  // Fit within #previewPane on BOTH axes (it's a fixed flex cell now, not a
+  // flow container, so height is just as constrained as width).
   let availW = mapW;
+  let availH = mapH;
   const parent = canvas.parentElement;
-  if (parent && parent.clientWidth > 0) {
-    // Subtract card padding already accounted for by clientWidth; small margin
-    // keeps the border from touching the card edge.
-    availW = parent.clientWidth - 2;
+  if (parent && parent.clientWidth > 0 && parent.clientHeight > 0) {
+    availW = parent.clientWidth - 4;
+    availH = parent.clientHeight - 4;
   }
 
-  const displayW = Math.max(1, Math.min(mapW, availW));
-  const displayH = Math.max(1, Math.round(displayW * mapH / mapW));
+  const scale = Math.min(1, availW / mapW, availH / mapH);
+  const displayW = Math.max(1, Math.round(mapW * scale));
+  const displayH = Math.max(1, Math.round(mapH * scale));
   canvas.style.width  = `${displayW}px`;
   canvas.style.height = `${displayH}px`;
 
   console.log(
     `[REAL] canvas sizing: intrinsic=${canvas.width}×${canvas.height} ` +
-    `map=${mapW}×${mapH} display=${displayW}×${displayH}px (avail=${availW}px)`
+    `map=${mapW}×${mapH} display=${displayW}×${displayH}px (avail=${availW}×${availH}px)`
   );
 }
 
@@ -654,6 +673,117 @@ function _docDimValue(val) {
   return (typeof val === "object" && val !== null && "value" in val) ? val.value : val;
 }
 
+// ---------------------------------------------------------------------------
+// Panel sizing + manual layout debug helper.
+// ---------------------------------------------------------------------------
+
+/**
+ * UXP-safe sizing fallback: CSS percentage/fixed sizing may not resolve #app
+ * to a nonzero size in this host. Explicitly size #app from document.body's
+ * measured rect instead of relying on the CSS cascade alone.
+ */
+function _sizeAppToPanel() {
+  const appEl = document.getElementById("app");
+  if (!appEl) return;
+  const bodyRect = document.body.getBoundingClientRect();
+  const width  = Math.max(720, Math.round(bodyRect.width  || 0));
+  const height = Math.max(520, Math.round(bodyRect.height || 0));
+  appEl.style.width  = `${width}px`;
+  appEl.style.height = `${height}px`;
+}
+
+const _LAYOUT_DEBUG_IDS = [
+  "app", "main", "appHeader", "previewPane", "previewCanvas",
+  "controls", "layerChecklist", "appFooter", "statusText", "canvasDims",
+];
+
+function logLayoutBox(id) {
+  const el = document.getElementById(id);
+  if (!el) {
+    console.warn(`[LAYOUT] #${id} missing`);
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  console.log(`[LAYOUT] #${id}`, {
+    x: r.x,
+    y: r.y,
+    width: r.width,
+    height: r.height,
+    display: s.display,
+    visibility: s.visibility,
+    opacity: s.opacity,
+    position: s.position,
+    overflow: s.overflow,
+    color: s.color,
+    backgroundColor: s.backgroundColor,
+    zIndex: s.zIndex,
+    pointerEvents: s.pointerEvents,
+  });
+}
+
+/** Walk #app's parent chain up to <html>, logging tag/id/class + rect + computed size at each level. */
+function _logParentChain() {
+  let el = document.getElementById("app");
+  if (!el) { console.warn("[LAYOUT] #app missing — cannot walk parent chain."); return; }
+
+  console.log("[LAYOUT] ---- #app parent chain ----");
+  el = el.parentElement;
+  let depth = 1;
+  while (el) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    console.log(`[LAYOUT] parent^${depth}:`, {
+      tag: el.tagName,
+      id: el.id || null,
+      className: el.className || null,
+      width: r.width,
+      height: r.height,
+      display: s.display,
+      cssHeight: s.height,
+    });
+    if (el.tagName === "HTML") break;
+    el = el.parentElement;
+    depth++;
+  }
+}
+
+window.__debugLayout = function () {
+  console.log("[LAYOUT] ---- begin layout dump ----");
+  _LAYOUT_DEBUG_IDS.forEach(logLayoutBox);
+  _logParentChain();
+
+  // Direct children of #app: tag/id/class, text snippet, rect.
+  const appEl = document.getElementById("app");
+  if (appEl) {
+    Array.from(appEl.children).forEach((c, i) => {
+      const r = c.getBoundingClientRect();
+      console.log(`[LAYOUT] #app child[${i}]:`, {
+        tag: c.tagName,
+        id: c.id || null,
+        className: (typeof c.className === "string" && c.className) || null,
+        text: (c.textContent || "").trim().slice(0, 40),
+        x: r.x, y: r.y, width: r.width, height: r.height,
+      });
+    });
+  }
+
+  // Footer action buttons: verify they live under #appFooter.
+  ["btnResetAll", "btnApply"].forEach((id) => {
+    let el = document.getElementById(id);
+    if (!el) { console.warn(`[LAYOUT] #${id} missing`); return; }
+    const chain = [];
+    for (let p = el.parentElement; p && p.tagName !== "HTML"; p = p.parentElement) {
+      chain.push(`${p.tagName}#${p.id || "-"}`);
+    }
+    console.log(`[LAYOUT] #${id} parent chain:`, chain.join(" > "));
+  });
+
+  console.log("[LAYOUT] document.body rect:", document.body.getBoundingClientRect());
+  console.log("[LAYOUT] document.documentElement rect:", document.documentElement.getBoundingClientRect());
+  console.log("[LAYOUT] ---- end layout dump ----");
+};
+
 // Debug-only helper (Phase 3D). Not called during normal startup.
 // Run manually from the UDT console: _runFakeEdgePreviewDiagnostic("manual")
 function _runFakeEdgePreviewDiagnostic(source) {
@@ -677,7 +807,12 @@ function _runFakeEdgePreviewDiagnostic(source) {
 
 document.addEventListener("DOMContentLoaded", () => {
   domReady = true;
-  console.log("DOM ready");
+
+  // Must run before anything else touches layout/preview sizing — CSS alone
+  // does not reliably size #app in this UXP host (see _sizeAppToPanel).
+  _sizeAppToPanel();
+  window.addEventListener("resize", _sizeAppToPanel);
+
   logActiveDocInfo();
 
   // ---- Pair navigation ----
@@ -696,6 +831,21 @@ document.addEventListener("DOMContentLoaded", () => {
 
   _wireButton("btnToggleTwoVisible", _togglePairIsolation);
 
+  // ---- Lenticulate placeholder: collapse/expand only, no functionality ----
+  // (collapsed-div pattern; UXP does not support <details>/<summary>)
+  const lentSection = document.getElementById("lenticulateSection");
+  if (lentSection) {
+    const summary = lentSection.querySelector(".lentSummary");
+    const body = lentSection.querySelector(".lenticulate-body");
+    const chevron = lentSection.querySelector(".lentChevron");
+    if (summary && body) {
+      summary.addEventListener("click", () => {
+        const collapsed = body.classList.toggle("collapsed");
+        if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
+      });
+    }
+  }
+
   // ---- Nudge buttons ----
   // Step = 2 edge-map pixels (roughly 20–30 doc pixels for a ~5400-wide doc).
   const NUDGE = 2;
@@ -713,6 +863,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (scaleLinked) {
       t.sy = val;
       _setSlidersTo(val, val);
+    } else {
+      _setSliderValLabels(t.sx, t.sy);
     }
     _setTransform(layerId, t);
     deferPreviewRedraw();
@@ -726,6 +878,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (scaleLinked) {
       t.sx = val;
       _setSlidersTo(val, val);
+    } else {
+      _setSliderValLabels(t.sx, t.sy);
     }
     _setTransform(layerId, t);
     deferPreviewRedraw();
@@ -750,7 +904,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (pairs.length === 0) { setStatus("No pair loaded."); return; }
     const layerId = pairs[currentPairIndex].top.id;
     _setTransform(layerId, { tx: 0, ty: 0, sx: 1, sy: 1 });
-    _setSlidersTo(1.0, 1.0);
+    _setSlidersTo(1.0, 1.0); // also refreshes scaleXVal/scaleYVal labels
     setStatus("Reset current pair transform.");
     renderCurrentPair();
   });
@@ -819,6 +973,15 @@ function _setSlidersTo(sx, sy) {
   // and writing to the slider currently being dragged fights the drag.
   if (slX && parseFloat(slX.value) !== sx) slX.value = sx;
   if (slY && parseFloat(slY.value) !== sy) slY.value = sy;
+  _setSliderValLabels(sx, sy);
+}
+
+/** Update the inert fixed-width numeric readouts next to each scale slider. */
+function _setSliderValLabels(sx, sy) {
+  const valX = document.getElementById("scaleXVal");
+  const valY = document.getElementById("scaleYVal");
+  if (valX) valX.textContent = Number(sx).toFixed(2);
+  if (valY) valY.textContent = Number(sy).toFixed(2);
 }
 
 // ---------------------------------------------------------------------------

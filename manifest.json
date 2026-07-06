@@ -18,20 +18,20 @@
       "type": "panel",
       "id": "vanilla",
       "minimumSize": {
-        "width": 600,
-        "height": 600
+        "width": 720,
+        "height": 520
       },
       "maximumSize": {
         "width": 2000,
         "height": 2000
       },
       "preferredDockedSize": {
-        "width": 550,
-        "height": 550
+        "width": 720,
+        "height": 560
       },
       "preferredFloatingSize": {
-        "width": 700,
-        "height": 700
+        "width": 880,
+        "height": 620
       },
       "icons": [
         {

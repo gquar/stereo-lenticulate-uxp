@@ -8,81 +8,124 @@
 
 <body>
   <div id="app">
-    <div id="content">
-      <sp-heading size="M">Stereo Layer Align</sp-heading>
 
-      <!-- LAYER SELECTION -->
-      <section class="card" id="layerSelectionCard">
-        <sp-heading size="S">Layers</sp-heading>
-
-        <!-- Scrollable checklist populated by main.js on load -->
-        <div id="layerChecklist" class="layerChecklist">
-          <p class="layerListEmpty">Loading…</p>
-        </div>
-
-        <div class="row">
-          <sp-button id="btnLoadLayers" variant="cta">Load Selected Layers</sp-button>
-          <sp-button id="btnRefreshLayers" variant="secondary">Refresh List</sp-button>
-        </div>
-
-        <!-- "Refresh List" clears the loaded state and re-reads the active document. -->
-        <sp-body id="loadedInfo">No layers loaded.</sp-body>
-      </section>
-
-      <!-- STATUS / PAIR NAV -->
-      <section class="card">
+    <!-- HEADER -->
+    <header id="appHeader">
+      <sp-heading size="XS" id="appTitle">Stereo Lenticulate</sp-heading>
+      <span id="docInfo">No document loaded.</span>
+      <span id="statusIndicator">
+        <span id="statusDot"></span>
         <sp-body id="statusText">No document loaded.</sp-body>
+      </span>
+    </header>
 
-        <div class="row">
-          <sp-button id="btnPrevPair" variant="secondary">Prev Pair</sp-button>
-          <sp-button id="btnNextPair" variant="secondary">Next Pair</sp-button>
-        </div>
+    <!-- MAIN: preview left, controls right -->
+    <div id="main">
 
-        <sp-body id="pairLabel">Pair: —</sp-body>
-      </section>
-
-      <!-- PREVIEW -->
-      <section class="card" id="previewCard">
-        <div class="row rowBetween">
-          <sp-heading size="S">Feature Preview</sp-heading>
-          <sp-body id="canvasDims">—</sp-body>
-        </div>
-
+      <!-- PREVIEW PANE -->
+      <section id="previewPane">
         <canvas id="previewCanvas" width="300" height="200"></canvas>
-
-        <div class="row">
-          <sp-button id="btnToggleTwoVisible" variant="secondary">Show Only This Pair</sp-button>
-        </div>
       </section>
 
-      <!-- TRANSFORMS -->
-      <section class="card">
-        <sp-heading size="S">Transform (Top Layer Only)</sp-heading>
+      <!-- CONTROL COLUMN -->
+      <div id="controls">
 
-        <sp-body>Translate (nudges)</sp-body>
-        <div class="grid">
-          <sp-button id="btnUp" variant="secondary">↑</sp-button>
-          <sp-button id="btnDown" variant="secondary">↓</sp-button>
-          <sp-button id="btnLeft" variant="secondary">←</sp-button>
-          <sp-button id="btnRight" variant="secondary">→</sp-button>
-        </div>
+        <!-- SOURCE LAYERS -->
+        <section class="section" id="sourceLayersSection">
+          <h3 class="sectionLabel">Source Layers</h3>
 
-        <div class="row">
-          <sp-body>Scale X</sp-body>
-          <sp-button id="btnScaleLink" variant="secondary">&#128279; Linked</sp-button>
-        </div>
-        <sp-slider id="scaleX" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
+          <div id="layerChecklist" class="layerChecklist">
+            <p class="layerListEmpty">Loading&hellip;</p>
+          </div>
 
-        <sp-body>Scale Y</sp-body>
-        <sp-slider id="scaleY" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
-      </section>
+          <div class="row">
+            <sp-button id="btnRefreshLayers" variant="secondary" size="s">Refresh</sp-button>
+            <sp-button id="btnLoadLayers" variant="cta" size="s">Load Frames</sp-button>
+          </div>
+          <span class="hint" id="loadedInfo">No layers loaded.</span>
+        </section>
+
+        <!-- PAIR NAVIGATION -->
+        <section class="section" id="pairSection">
+          <h3 class="sectionLabel">Pair</h3>
+          <div class="row rowBetween">
+            <sp-button id="btnPrevPair" variant="secondary" size="s">&#9664;</sp-button>
+            <span id="pairLabel">Pair: &mdash;</span>
+            <sp-button id="btnNextPair" variant="secondary" size="s">&#9654;</sp-button>
+          </div>
+          <sp-button id="btnToggleTwoVisible" variant="secondary" size="s">Show Only This Pair</sp-button>
+        </section>
+
+        <!-- TRANSFORM -->
+        <section class="section" id="transformSection">
+          <h3 class="sectionLabel">Transform</h3>
+
+          <div class="row rowBetween">
+            <span class="fieldLabel">Offset</span>
+            <div class="nudgeCluster">
+              <sp-button id="btnUp"    variant="secondary" size="s">&#9650;</sp-button>
+              <sp-button id="btnLeft"  variant="secondary" size="s">&#9664;</sp-button>
+              <sp-button id="btnRight" variant="secondary" size="s">&#9654;</sp-button>
+              <sp-button id="btnDown"  variant="secondary" size="s">&#9660;</sp-button>
+            </div>
+          </div>
+
+          <div class="row rowBetween">
+            <span class="fieldLabel">Scale X</span>
+            <input id="scaleX" type="range" min="0.5" max="2.0" step="0.005" value="1.0" class="scaleSlider" />
+            <span id="scaleXVal" class="sliderVal">1.00</span>
+          </div>
+
+          <div class="row rowBetween">
+            <span class="fieldLabel">Scale Y</span>
+            <input id="scaleY" type="range" min="0.5" max="2.0" step="0.005" value="1.0" class="scaleSlider" />
+            <span id="scaleYVal" class="sliderVal">1.00</span>
+          </div>
+
+          <div class="row">
+            <sp-button id="btnScaleLink" variant="secondary" size="s">&#128279; Linked</sp-button>
+            <sp-button id="btnResetPair" variant="secondary" size="s">Reset Pair</sp-button>
+          </div>
+        </section>
+
+        <!-- LENTICULATE (placeholder — collapsed dropdown, controls disabled,
+             no functionality yet). Collapsed-div pattern instead of
+             <details>/<summary>: UXP does not support those elements. -->
+        <section class="section lenticulate-section" id="lenticulateSection">
+          <div class="lentSummary">
+            <h3 class="sectionLabel">Lenticulate <span class="soon">(soon)</span></h3>
+            <span class="lentChevron">&#9656;</span>
+          </div>
+
+          <div class="lenticulate-body collapsed">
+            <div class="param-row">
+              <span class="fieldLabel">DPI</span>
+              <input id="lentDpi" type="number" class="numField" value="300" disabled />
+            </div>
+            <div class="param-row">
+              <span class="fieldLabel">LPI</span>
+              <input id="lentLpi" type="number" class="numField" value="75" disabled />
+            </div>
+            <div class="param-row">
+              <span class="fieldLabel">Phase</span>
+              <input id="lentPhase" type="number" class="numField" value="0" disabled />
+            </div>
+            <sp-button id="btnGenerate" variant="cta" size="s" disabled>Generate Layer</sp-button>
+          </div>
+        </section>
+
+      </div>
     </div>
 
-    <!-- APPLY (should stay visible) -->
-    <footer class="row" id="applyBar">
-      <sp-button id="btnResetPair" variant="secondary">Reset Pair</sp-button>
-      <sp-button id="btnApply" variant="cta">Apply to Document</sp-button>
+    <!-- FOOTER / ACTION BAR -->
+    <footer id="appFooter">
+      <span id="canvasDims">Preview: &mdash;</span>
+      <div class="row">
+        <sp-button id="btnResetAll" variant="secondary">Reset All</sp-button>
+        <sp-button id="btnApply" variant="cta">Apply to Document</sp-button>
+      </div>
     </footer>
+
   </div>
 </body>
 </html>
