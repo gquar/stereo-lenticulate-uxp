@@ -24,7 +24,12 @@
 
       <!-- PREVIEW PANE -->
       <section id="previewPane">
-        <canvas id="previewCanvas" width="300" height="200"></canvas>
+        <div id="previewStack">
+          <canvas id="referenceCanvas" width="300" height="200" aria-hidden="true"></canvas>
+          <canvas id="previewCanvas" width="300" height="200" aria-hidden="true"></canvas>
+          <img id="previewImageA" alt="" />
+          <img id="previewImageB" alt="" />
+        </div>
       </section>
 
       <!-- CONTROL COLUMN -->

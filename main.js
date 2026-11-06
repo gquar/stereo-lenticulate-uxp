@@ -13,6 +13,8 @@ const uiModule     = require("./src/ui.js");
 const edgesModule  = require("./src/features/edges.js");
 const edgeCache    = require("./src/features/cache.js");
 const drawModule   = require("./src/preview/draw.js");
+const { createImagePresenter } = require("./src/preview/image-presenter.js");
+const { toImageBlobFrame } = require("./src/preview/image-blob-frame.js");
 const applyModule  = require("./src/apply.js");
 
 // ---------------------------------------------------------------------------
@@ -30,7 +32,15 @@ entrypoints.setup({
       show() {
         // If DOM is already ready, react to document switches.
         if (domReady) {
+          _previewVisible = true;
           _checkDocumentChanged();
+          renderCurrentPair();
+        }
+      },
+      hide() {
+        if (domReady) {
+          _previewVisible = false;
+          _disposePreview();
         }
       },
     },
@@ -195,9 +205,11 @@ async function onLoadSelectedLayers() {
     setStatus("Please check at least 2 layers to create a pair.");
     return;
   }
+  _clearPreview();
 
   // Reverse DOM order (top-to-bottom) → bottom-to-top stack order.
   loadedLayers = checked.slice().reverse();
+  const sessionLayers = loadedLayers;
   pairs        = layersModule.buildPairs(loadedLayers);
   currentPairIndex = 0;
   transformsByLayer = {};
@@ -228,6 +240,7 @@ async function onLoadSelectedLayers() {
 
   // Precompute all edge maps, then render.
   await _precomputeAllEdges();
+  if (sessionLayers !== loadedLayers || !_previewVisible) return;
   await renderCurrentPair();
 }
 
@@ -453,14 +466,14 @@ function _computeTargetSize(docW, docH, maxLongSide) {
  * the caller and always equals the edge-map dimensions; CSS only scales the
  * displayed box.
  */
-function _updateCanvasDisplaySize(canvas, mapW, mapH) {
+function _updateCanvasDisplaySize(canvas, mapW, mapH, stack) {
   if (!canvas || !canvas.style || !mapW || !mapH) return;
 
   // Fit within #previewPane on BOTH axes (it's a fixed flex cell now, not a
   // flow container, so height is just as constrained as width).
   let availW = mapW;
   let availH = mapH;
-  const parent = canvas.parentElement;
+  const parent = stack ? stack.parentElement : canvas.parentElement;
   if (parent && parent.clientWidth > 0 && parent.clientHeight > 0) {
     availW = parent.clientWidth - 4;
     availH = parent.clientHeight - 4;
@@ -469,8 +482,12 @@ function _updateCanvasDisplaySize(canvas, mapW, mapH) {
   const scale = Math.min(1, availW / mapW, availH / mapH);
   const displayW = Math.max(1, Math.round(mapW * scale));
   const displayH = Math.max(1, Math.round(mapH * scale));
-  canvas.style.width  = `${displayW}px`;
-  canvas.style.height = `${displayH}px`;
+  const sizedElement = stack || canvas;
+  const widthStyle = `${displayW}px`;
+  const heightStyle = `${displayH}px`;
+  if (sizedElement.style.width === widthStyle && sizedElement.style.height === heightStyle) return;
+  sizedElement.style.width = widthStyle;
+  sizedElement.style.height = heightStyle;
 
   console.log(
     `[REAL] canvas sizing: intrinsic=${canvas.width}×${canvas.height} ` +
@@ -482,105 +499,177 @@ function _updateCanvasDisplaySize(canvas, mapW, mapH) {
 // Redraw scheduling — coalesce rapid slider/nudge events into one redraw.
 // ---------------------------------------------------------------------------
 
-let _redrawPending   = false;
-let _redrawCoalesced = 0;
-let _lastRedrawLog   = 0;
+let _previewPresenter = null;
+let _previewVisible = true;
+let _previewSessionKey = null;
+let _pairRenderGeneration = 0;
+let _lastPreviewLog = 0;
+let _lastPreviewFrame = null;
 
-// Drag-preview state (Option B: freeze canvas during drag, one full redraw
-// on release/idle). The visible canvas is NEVER repainted while the user is
-// actively dragging — the previous good frame stays on screen, so no white
-// blank flashes are possible mid-drag.
-let _isInteracting = false;
-let _dragIdleTimer = null;
-const DRAG_IDLE_MS = 150;
+function _getPreviewPresenter() {
+  if (_previewPresenter) return _previewPresenter;
+  const images = ["previewImageA", "previewImageB"].map(id => document.getElementById(id));
+  if (images.some(image => !image)) throw new Error("Preview image elements are missing.");
+  _previewPresenter = createImagePresenter({
+    images,
+    loadTimeoutMs: 5000,
+    createURL(frame) {
+      if (typeof ImageBlob !== "function" || typeof URL.createObjectURL !== "function") {
+        throw new Error("This Photoshop host does not support the image preview API.");
+      }
+      const blobFrame = toImageBlobFrame(frame);
+      // Photoshop 27.11 accepts Uint8Array here, despite the reference's
+      // ArrayBuffer signature. This exact input was probed in the host.
+      // The macOS 27.11 visual probe rendered correctly with [A,R,G,B] bytes
+      // while the declared ImageBlob format remained RGBA; this is empirical.
+      const blob = new ImageBlob(blobFrame.data, {
+        type: "image/uncompressed", width: blobFrame.width, height: blobFrame.height,
+        colorSpace: "RGB", pixelFormat: "RGBA", components: 4,
+        componentSize: 8, hasAlpha: true, colorProfile: "sRGB IEC61966-2.1",
+      });
+      return URL.createObjectURL(blob);
+    },
+    revokeURL: url => URL.revokeObjectURL(url),
+    requestFrame: callback => typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame(callback) : setTimeout(callback, 16),
+    cancelFrame: handle => typeof cancelAnimationFrame === "function"
+      ? cancelAnimationFrame(handle) : clearTimeout(handle),
+    onFrame(info) {
+      // Load + visibility switch is not a measurement of native presentation.
+      _lastPreviewFrame = info;
+      const now = Date.now();
+      if (now - _lastPreviewLog >= 1000 || (info.meta && info.meta.trigger === "release")) {
+        _lastPreviewLog = now;
+        console.log(`[PREVIEW-IMAGE] ${JSON.stringify(info)}`);
+      }
+    },
+    onError(error, info) {
+      console.error("[PREVIEW-IMAGE] frame failed", error, info);
+      setStatus("Preview image failed to load; previous frame retained. See console.");
+    },
+  });
+  return _previewPresenter;
+}
 
-/**
- * Called on every slider/nudge input during interaction. Updates nothing on
- * the canvas; just (re)arms an idle timer. The full-quality redraw runs once,
- * with the latest transform, after DRAG_IDLE_MS of no input or on release.
- */
+function _clearPreview() {
+  _pairRenderGeneration++;
+  _previewSessionKey = null;
+  _lastPreviewFrame = null;
+  if (_previewPresenter) _previewPresenter.reset();
+}
+
+function _disposePreview() {
+  _clearPreview();
+  if (_previewPresenter) _previewPresenter.dispose();
+  _previewPresenter = null;
+}
+
+// Input state updates immediately. The presenter coalesces work to animation
+// frames and keeps one load in flight plus only the latest pending transform.
 function deferPreviewRedraw() {
-  if (!_isInteracting) {
-    _isInteracting = true;
-    console.log("[REDRAW] interaction started — canvas frozen, full redraw deferred");
-  }
-  if (_dragIdleTimer) clearTimeout(_dragIdleTimer);
-  _dragIdleTimer = setTimeout(() => _finalizePreviewRedraw("idle"), DRAG_IDLE_MS);
+  return schedulePreviewRedraw({ trigger: "input" });
 }
 
-/** Run the single full-quality redraw with the latest stored transform. */
 function _finalizePreviewRedraw(source) {
-  if (_dragIdleTimer) { clearTimeout(_dragIdleTimer); _dragIdleTimer = null; }
-  if (!_isInteracting) return; // already finalized (e.g. idle fired before release)
-  _isInteracting = false;
-  console.log(`[REDRAW] final redraw (${source})`);
-  schedulePreviewRedraw(); // coalesced, cache-only, reads latest transform
+  return schedulePreviewRedraw({ trigger: source });
 }
 
-/**
- * Request a cache-only redraw of the current pair. Multiple calls within one
- * frame collapse into a single _redrawCurrent(). No PS API calls involved.
- */
-function schedulePreviewRedraw() {
-  if (_redrawPending) { _redrawCoalesced++; return; }
-  _redrawPending = true;
+function schedulePreviewRedraw(reason) {
+  return _redrawCurrent(reason || { trigger: "unspecified" });
+}
 
-  const flush = () => {
-    _redrawPending = false;
-    // Throttled: at most one coalescing summary per second during drags.
-    const now = Date.now();
-    if (_redrawCoalesced > 0 && now - _lastRedrawLog > 1000) {
-      _lastRedrawLog = now;
-      console.log(`[REDRAW] coalescing active (${_redrawCoalesced} event(s) skipped this frame)`);
+/** Queue a snapshot built entirely from cached edge data. No Photoshop calls. */
+function _redrawCurrent(reason) {
+  if (!_previewVisible) return { status: "panel-hidden" };
+  const pair = pairs[currentPairIndex];
+  if (!pair) {
+    _clearPreview();
+    return { status: "placeholder" };
+  }
+  const bottomEntry = edgeCache.get(pair.bottom.id);
+  const topEntry = edgeCache.get(pair.top.id);
+  if (!bottomEntry || !topEntry) return { status: "edge-cache-miss" };
+
+  try {
+    const presenter = _getPreviewPresenter();
+    const key = `${loadedDocId}:${pair.bottom.id}:${pair.top.id}`;
+    if (key !== _previewSessionKey) {
+      presenter.reset(); // Old-pair loads must not appear in the new session.
+      _previewSessionKey = key;
     }
-    _redrawCoalesced = 0;
-    _redrawCurrent();
-  };
-
-  if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(flush);
-  } else {
-    setTimeout(flush, 16);
+    const transform = { ...getTransform(pair.top.id) };
+    const meta = {
+      ...(reason || {}), pair: currentPairIndex + 1,
+      bottomLayerId: pair.bottom.id, topLayerId: pair.top.id,
+      transform, requestedAt: Date.now(),
+    };
+    const generation = presenter.request(
+      () => drawModule.buildPairFrame(bottomEntry, topEntry, transform, bottomEntry.w, bottomEntry.h),
+      meta
+    );
+    return { status: "image-frame-requested", generation, ...meta };
+  } catch (error) {
+    console.error("[PREVIEW-IMAGE] request failed", error);
+    setStatus(error.message || "Preview request failed — see console.");
+    return { status: "image-request-error", message: error.message };
   }
 }
 
-/**
- * Synchronous redraw using whatever is already in the cache.
- * No async, no PS API calls.
- */
-function _redrawCurrent() {
-  const canvas = document.getElementById("previewCanvas");
-  if (!canvas) return;
+// Compact diagnostics intentionally exclude pixel buffers and do not claim
+// that a completed image load has already reached the physical display.
+window.__getPreviewDiagnostics = () => ({
+  queue: _previewPresenter ? _previewPresenter.getStats() : null,
+  lastLoadedFrame: _lastPreviewFrame,
+});
 
-  if (pairs.length === 0 || !pairs[currentPairIndex]) {
-    drawModule.drawPair(canvas, null, null, null);
-    return;
+// Run manually from the UXP Developer Tool console after loading a pair.
+window.__benchmarkPreviewRenderers = function (iterations) {
+  const pair = pairs[currentPairIndex];
+  if (!pair) return { status: "no-pair-loaded" };
+  const bottomEntry = edgeCache.get(pair.bottom.id);
+  const topEntry = edgeCache.get(pair.top.id);
+  if (!bottomEntry || !topEntry) return { status: "edge-cache-miss" };
+
+  const canvas = document.createElement("canvas");
+  canvas.width = bottomEntry.w;
+  canvas.height = bottomEntry.h;
+  let result;
+  try {
+    result = drawModule.benchmarkMovingLayer(
+      canvas, bottomEntry, topEntry, getTransform(pair.top.id), iterations || 5
+    );
+  } catch (err) {
+    result = { status: "benchmark-error", message: err.message || String(err) };
   }
-
-  const pair         = pairs[currentPairIndex];
-  const bottomEntry  = edgeCache.get(pair.bottom.id);
-  const topEntry     = edgeCache.get(pair.top.id);
-  const topTransform = getTransform(pair.top.id);
-  drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
-}
+  console.log(`[PREVIEW-BENCH] ${JSON.stringify(result)}`);
+  return result;
+};
 
 /** Fetch edges (if not cached) then redraw. */
 async function renderCurrentPair() {
+  if (!_previewVisible) return;
+  const renderGeneration = ++_pairRenderGeneration;
   const canvas = document.getElementById("previewCanvas");
-  if (!canvas) return;
+  const referenceCanvas = document.getElementById("referenceCanvas");
+  const previewStack = document.getElementById("previewStack");
+  if (!canvas || !referenceCanvas || !previewStack) return;
 
   if (pairs.length === 0) {
-    drawModule.drawPair(canvas, null, null, null);
+    _clearPreview();
     return;
   }
 
   const pair = pairs[currentPairIndex];
   if (!pair) return;
+  const key = `${loadedDocId}:${pair.bottom.id}:${pair.top.id}`;
+  if (_previewSessionKey !== null && key !== _previewSessionKey) {
+    if (_previewPresenter) _previewPresenter.reset();
+    _previewSessionKey = null;
+  }
 
   // Ensure edges are cached (normally done by _precomputeAllEdges).
   // If a layer was somehow missed, fetch it now inside a modal.
   if (!edgeCache.has(pair.bottom.id) || !edgeCache.has(pair.top.id)) {
-    const docDims = getActiveDocDimensions();
     try {
       await ps.core.executeAsModal(async () => {
         if (!edgeCache.has(pair.bottom.id)) await _ensureEdgeCached(pair.bottom.id);
@@ -592,25 +681,29 @@ async function renderCurrentPair() {
     }
   }
 
+  // Pair navigation/refresh may have happened while fetching missing edges.
+  if (renderGeneration !== _pairRenderGeneration || pair !== pairs[currentPairIndex]) return;
+
   const bottomEntry  = edgeCache.get(pair.bottom.id);
   const topEntry     = edgeCache.get(pair.top.id);
   const topTransform = getTransform(pair.top.id);
 
-  // Set canvas intrinsic size to match the edge map.
-  // Setting canvas.width/height clears the pixel buffer (standard HTML5 behaviour).
-  // CSS max-width:100% handles display scaling; no JS CSS resize is needed.
+  // Keep hidden diagnostic canvases sized; only complete image frames are
+  // displayed. CSS scales the two images through the shared stack.
   const refEntry = bottomEntry || topEntry;
   if (refEntry) {
-    if (canvas.width !== refEntry.w || canvas.height !== refEntry.h) {
-      canvas.width  = refEntry.w;
-      canvas.height = refEntry.h;
-    }
-    _updateCanvasDisplaySize(canvas, refEntry.w, refEntry.h);
+    [referenceCanvas, canvas].forEach(layerCanvas => {
+      if (layerCanvas.width !== refEntry.w || layerCanvas.height !== refEntry.h) {
+        layerCanvas.width = refEntry.w;
+        layerCanvas.height = refEntry.h;
+      }
+    });
+    _updateCanvasDisplaySize(referenceCanvas, refEntry.w, refEntry.h, previewStack);
     const dimsEl = document.getElementById("canvasDims");
     if (dimsEl) dimsEl.textContent = `Preview: ${refEntry.w}×${refEntry.h}`;
   }
 
-  // [REAL] drawPair input diagnostics
+  // [REAL] preview input diagnostics
   const bCt = bottomEntry ? bottomEntry.edges.filter(v => v).length : null;
   const tCt = topEntry    ? topEntry.edges.filter(v => v).length    : null;
   console.log(
@@ -627,13 +720,7 @@ async function renderCurrentPair() {
     setStatus("Real edge map is empty for one or more layers; check console diagnostics.");
   }
 
-  try {
-    drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
-    console.log("[REAL] drawPair completed.");
-  } catch (err) {
-    console.error("[REAL] drawPair threw:", err);
-    setStatus("drawPair failed — see console.");
-  }
+  schedulePreviewRedraw({ trigger: "pair-ready" });
 }
 
 // ---------------------------------------------------------------------------
@@ -684,12 +771,16 @@ function _docDimValue(val) {
  */
 function _sizeAppToPanel() {
   const appEl = document.getElementById("app");
-  if (!appEl) return;
+  if (!appEl) return false;
   const bodyRect = document.body.getBoundingClientRect();
   const width  = Math.max(720, Math.round(bodyRect.width  || 0));
   const height = Math.max(520, Math.round(bodyRect.height || 0));
-  appEl.style.width  = `${width}px`;
-  appEl.style.height = `${height}px`;
+  const widthStyle = `${width}px`;
+  const heightStyle = `${height}px`;
+  if (appEl.style.width === widthStyle && appEl.style.height === heightStyle) return false;
+  appEl.style.width = widthStyle;
+  appEl.style.height = heightStyle;
+  return true;
 }
 
 const _LAYOUT_DEBUG_IDS = [
@@ -811,7 +902,16 @@ document.addEventListener("DOMContentLoaded", () => {
   // Must run before anything else touches layout/preview sizing — CSS alone
   // does not reliably size #app in this UXP host (see _sizeAppToPanel).
   _sizeAppToPanel();
-  window.addEventListener("resize", _sizeAppToPanel);
+  window.addEventListener("resize", () => {
+    if (!_sizeAppToPanel()) return;
+    const canvas = document.getElementById("previewCanvas");
+    const stack = document.getElementById("previewStack");
+    if (canvas && stack) {
+      _updateCanvasDisplaySize(canvas, canvas.width, canvas.height, stack);
+      schedulePreviewRedraw({ trigger: "panel-resize" });
+    }
+  });
+  window.addEventListener("unload", _disposePreview);
 
   logActiveDocInfo();
 
@@ -902,6 +1002,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---- Reset pair ----
   _wireButton("btnResetPair", () => {
     if (pairs.length === 0) { setStatus("No pair loaded."); return; }
+    _clearPreview();
     const layerId = pairs[currentPairIndex].top.id;
     _setTransform(layerId, { tx: 0, ty: 0, sx: 1, sy: 1 });
     _setSlidersTo(1.0, 1.0); // also refreshes scaleXVal/scaleYVal labels
@@ -916,6 +1017,7 @@ document.addEventListener("DOMContentLoaded", () => {
   _wireButton("btnLoadLayers", onLoadSelectedLayers);
 
   _wireButton("btnRefreshLayers", () => {
+    _clearPreview();
     // Clear loaded state and re-read the active document.
     loadedLayers      = [];
     pairs             = [];
@@ -928,15 +1030,14 @@ document.addEventListener("DOMContentLoaded", () => {
     uiModule.setLoadedInfo(0);
     updatePairLabel();
     refreshLayerList();
-    drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
   });
 
   // ---- Initial render sequence ----
   updatePairLabel();
   refreshLayerList(); // reads active doc, sets final status message
 
-  // Opaque placeholder until real layers are loaded.
-  drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
+  // The opaque stack is the placeholder until a complete image loads.
+  _clearPreview();
 });
 
 // ---------------------------------------------------------------------------
@@ -959,8 +1060,7 @@ function _nudge(dx, dy) {
   if (pairs.length === 0) { setStatus("Load layers first."); return; }
   const layerId = pairs[currentPairIndex].top.id;
   const t = getTransform(layerId);
-  // Rapid nudge clicks coalesce the same way as slider drags: state updates
-  // immediately, one full redraw after a short idle.
+  // Rapid nudge clicks coalesce the same way as live slider input.
   _setTransform(layerId, { ...t, tx: t.tx + dx, ty: t.ty + dy });
   deferPreviewRedraw();
 }

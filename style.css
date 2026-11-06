@@ -1,7 +1,5 @@
-/* Stereo Lenticulate — two-column panel skeleton.
-   UXP plugin panels composite against the live Photoshop document, so every
-   layer that could be transparent gets an explicit opaque background —
-   otherwise transparent regions show the document underneath ("hole punch"). */
+/* Stereo Lenticulate — opaque panel and complete-frame image preview.
+   Canvas sibling transparency failed in the tested Photoshop host. */
 
 html, body {
   /* The UXP host applies its own display:flex to <html> (not set by this
@@ -125,14 +123,35 @@ body {
   overflow: hidden;
 }
 
-#previewCanvas {
-  display: block;
-  /* Intrinsic size stays at the edge-map dimensions (set by main.js);
-     CSS width/height are computed by _updateCanvasDisplaySize() to fit
-     this pane while preserving aspect ratio. No fixed size here. */
+#previewStack {
+  position: relative;
+  flex: 0 0 auto;
+  width: 300px;
+  height: 200px;
   max-width: 100%;
   max-height: 100%;
-  background: #ffffff; /* fallback only — draw.js always fills opaque itself */
+  overflow: hidden;
+  background: #ffffff;
+}
+
+#previewImageA,
+#previewImageB {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  visibility: hidden; /* presenter reveals only a fully loaded frame */
+  background: #ffffff;
+  pointer-events: none;
+}
+
+#referenceCanvas,
+#previewCanvas {
+  display: none; /* retained for manual renderer diagnostics, never composited */
 }
 
 /* ---- Control column ---------------------------------------------------- */

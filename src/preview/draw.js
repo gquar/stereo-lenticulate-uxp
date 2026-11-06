@@ -1,5 +1,6 @@
 // src/preview/draw.js
-// Renders two edge maps (bottom + top pair) onto a canvas element.
+// Builds opaque RGB frames from two edge maps (bottom + top pair).
+// Canvas renderers remain available for diagnostics and comparisons.
 //
 // Rendering uses ctx.fillRect() rather than ctx.putImageData(), because
 // putImageData has known reliability issues in some UXP environments.
@@ -51,8 +52,8 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   const cw = canvas.width;
   const ch = canvas.height;
 
-  // NEVER use clearRect — it sets alpha=0, making the canvas a transparent
-  // "hole" that shows the Photoshop document behind the plugin window.
+  // Keep this diagnostic canvas opaque. Cleared sibling canvases failed to
+  // reveal the stationary reference in the tested Photoshop host.
   if (typeof ctx.setTransform === "function") {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
@@ -71,29 +72,12 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
       ctx.fillText("Load layers to see preview", cw / 2, ch / 2);
     }
     console.log("[DRAW] No entries — opaque placeholder drawn.");
-    return;
+    return { status: "placeholder", runsDrawn: 1, pixelsDrawn: cw * ch };
   }
 
-  // Build a pixel-classification map over the canvas dimensions.
-  //   0 = background (unset)
-  //   1 = bottom layer edge only  → blue
-  //   2 = top layer edge only     → red
-  //   3 = both layers (overlap)   → near-black
-  // Reuse the scratch buffer across frames; seed it from the cached static
-  // bottom-layer map so only the moving top layer is re-classified per frame.
-  if (_scratch.cw !== cw || _scratch.ch !== ch || !_scratch.buf) {
-    _scratch = { cw, ch, buf: new Uint8Array(cw * ch) };
-  }
-  const pixelClass = _scratch.buf;
-
-  if (bottomEntry) {
-    pixelClass.set(_getBottomClassMap(bottomEntry, cw, ch));
-  } else {
-    pixelClass.fill(0);
-  }
-  if (topEntry) {
-    _classifyEdges(pixelClass, cw, ch, topEntry, 2, topTransform);
-  }
+  const pixelClass = _preparePairClassification(
+    bottomEntry, topEntry, topTransform, cw, ch
+  );
 
   // Diagnostic: count pixels per class. Debug-only AND throttled — the
   // counting loop and console.log are pure overhead during slider drags.
@@ -120,21 +104,240 @@ function drawPair(canvas, bottomEntry, topEntry, topTransform) {
   ctx.fillRect(0, 0, cw, ch);
 
   // Draw all classes in a single scan using horizontal-run fillRects.
-  const runsDrawn = _drawClassRuns(ctx, pixelClass, cw, ch);
+  const drawStats = _drawClassRuns(ctx, pixelClass, cw, ch);
 
   // Targeted blank-frame diagnostic: entries exist but nothing was painted
   // (e.g. every point clipped off-canvas). Throttled, never per-frame.
-  if (runsDrawn === 0) {
+  if (drawStats.runsDrawn === 0) {
     _blankFrameCount++;
     const now = Date.now();
     if (now - _lastBlankLogTime > 1000) {
       _lastBlankLogTime = now;
       console.warn(
-        `[DRAW] BLANK frame: entries present but 0 runs drawn ` +
+        `[DRAW] No edge runs: entries present but 0 runs drawn ` +
         `(count=${_blankFrameCount}, transform=${JSON.stringify(topTransform)})`
       );
     }
   }
+  return { status: drawStats.runsDrawn ? "drawn" : "no-painted-runs", ...drawStats };
+}
+
+/**
+ * Build a complete opaque RGB frame using the same classification path as
+ * drawPair. The returned data always owns its storage and is safe to retain
+ * across subsequent draws.
+ */
+function buildPairFrame(bottomEntry, topEntry, transform, width, height) {
+  const fallback = bottomEntry || topEntry;
+  const cw = _frameDimension(width, fallback && fallback.w, 300);
+  const ch = _frameDimension(height, fallback && fallback.h, 200);
+  const pixelClass = _preparePairClassification(
+    bottomEntry, topEntry, transform, cw, ch
+  );
+  const data = new Uint8Array(cw * ch * 3);
+  const counts = { bottomOnly: 0, topOnly: 0, overlap: 0 };
+  let runsDrawn = 0;
+  let pixelsDrawn = 0;
+  let previousClass = 0;
+
+  for (let i = 0; i < pixelClass.length; i++) {
+    if (i % cw === 0) previousClass = 0;
+    const cls = pixelClass[i];
+    if (cls !== previousClass && cls !== 0) runsDrawn++;
+    if (cls === 0) {
+      previousClass = 0;
+      data[i * 3] = 255;
+      data[i * 3 + 1] = 255;
+      data[i * 3 + 2] = 255;
+      continue;
+    }
+
+    const offset = i * 3;
+    if (cls === 1) {
+      counts.bottomOnly++;
+      data[offset] = 0;
+      data[offset + 1] = 100;
+      data[offset + 2] = 200;
+    } else if (cls === 2) {
+      counts.topOnly++;
+      data[offset] = 210;
+      data[offset + 1] = 50;
+      data[offset + 2] = 0;
+    } else {
+      counts.overlap++;
+      data[offset] = 40;
+      data[offset + 1] = 40;
+      data[offset + 2] = 40;
+    }
+    pixelsDrawn++;
+    previousClass = cls;
+  }
+
+  return {
+    width: cw,
+    height: ch,
+    data,
+    stats: {
+      status: pixelsDrawn ? "drawn" : (!bottomEntry && !topEntry ? "placeholder" : "no-painted-runs"),
+      ...counts,
+      runsDrawn,
+      pixelsDrawn,
+    },
+  };
+}
+
+function _frameDimension(requested, entryDimension, fallback) {
+  const value = requested == null ? (entryDimension || fallback) : requested;
+  return Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : fallback;
+}
+
+/** Shared classification path for canvas drawing and pure RGB frame output. */
+function _preparePairClassification(bottomEntry, topEntry, transform, cw, ch) {
+  // 0 = background, 1 = bottom, 2 = top, 3 = overlap. Reuse the
+  // classification scratch buffer while keeping the cached bottom map intact.
+  if (_scratch.cw !== cw || _scratch.ch !== ch || !_scratch.buf) {
+    _scratch = { cw, ch, buf: new Uint8Array(cw * ch) };
+  }
+  const pixelClass = _scratch.buf;
+  if (bottomEntry) pixelClass.set(_getBottomClassMap(bottomEntry, cw, ch));
+  else pixelClass.fill(0);
+  if (topEntry) _classifyEdges(pixelClass, cw, ch, topEntry, 2, transform);
+  return pixelClass;
+}
+
+/** Draw the stationary reference onto an opaque base canvas. */
+function drawReference(canvas, bottomEntry) {
+  if (!canvas) return { status: "canvas-missing" };
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { status: "context-missing" };
+  const cw = canvas.width;
+  const ch = canvas.height;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, cw, ch);
+  if (!bottomEntry) return { status: "placeholder", pixelsDrawn: cw * ch };
+
+  const baseClass = _getBottomClassMap(bottomEntry, cw, ch);
+  const stats = _drawClassRuns(ctx, baseClass, cw, ch, [1]);
+  return { status: "drawn", ...stats };
+}
+
+/** Experimental overlay renderer. Cleared regions failed sibling compositing
+ * in the tested Photoshop host; production uses complete RGB image frames. */
+function drawMoving(canvas, bottomEntry, topEntry, topTransform) {
+  if (!canvas) return { status: "canvas-missing" };
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { status: "context-missing" };
+  if (typeof ctx.clearRect !== "function") {
+    return { status: "clear-rect-unavailable" };
+  }
+  const cw = canvas.width;
+  const ch = canvas.height;
+  ctx.clearRect(0, 0, cw, ch);
+  if (!topEntry) return { status: "cleared", runsDrawn: 0, pixelsDrawn: 0 };
+
+  if (_scratch.cw !== cw || _scratch.ch !== ch || !_scratch.buf) {
+    _scratch = { cw, ch, buf: new Uint8Array(cw * ch) };
+  }
+  const pixelClass = _scratch.buf;
+  if (bottomEntry) pixelClass.set(_getBottomClassMap(bottomEntry, cw, ch));
+  else pixelClass.fill(0);
+  _classifyEdges(pixelClass, cw, ch, topEntry, 2, topTransform);
+  const stats = _drawClassRuns(ctx, pixelClass, cw, ch, [2, 3]);
+  return { status: "drawn", ...stats };
+}
+
+function drawEmptyPreview(referenceCanvas, movingCanvas) {
+  drawReference(referenceCanvas, null);
+  // The front surface must be opaque even at startup/reset. A transparent
+  // front canvas obscures the white sibling in the tested Photoshop host.
+  drawReference(movingCanvas, null);
+}
+
+/** Host-only benchmark of fillRect runs versus ImageData for the moving overlay. */
+function benchmarkMovingLayer(canvas, bottomEntry, topEntry, transform, iterations) {
+  if (!canvas || !bottomEntry || !topEntry) return { status: "missing-input" };
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return { status: "context-missing" };
+  if (typeof ctx.clearRect !== "function") return { status: "clear-rect-unavailable" };
+
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const pixelClass = new Uint8Array(cw * ch);
+  pixelClass.set(_getBottomClassMap(bottomEntry, cw, ch));
+  _classifyEdges(pixelClass, cw, ch, topEntry, 2, transform);
+  const count = Math.max(1, iterations || 5);
+  const imageDataAvailable =
+    typeof ctx.createImageData === "function" && typeof ctx.putImageData === "function";
+  let imageData = null;
+  let data = null;
+  if (imageDataAvailable) {
+    imageData = ctx.createImageData(cw, ch);
+    data = imageData.data;
+  }
+
+  const paintRuns = () => {
+    ctx.clearRect(0, 0, cw, ch);
+    _drawClassRuns(ctx, pixelClass, cw, ch, [2, 3]);
+  };
+  const paintPixels = () => {
+    data.fill(0);
+    for (let p = 0; p < pixelClass.length; p++) {
+      const cls = pixelClass[p];
+      if (cls !== 2 && cls !== 3) continue;
+      const offset = p * 4;
+      data[offset] = cls === 2 ? 210 : 40;
+      data[offset + 1] = cls === 2 ? 50 : 40;
+      data[offset + 2] = 0;
+      data[offset + 3] = 255;
+    }
+    ctx.putImageData(imageData, 0, 0);
+  };
+
+  if (imageDataAvailable) {
+    paintRuns();
+    paintPixels();
+  }
+
+  const fillRectTimes = [];
+  for (let i = 0; i < count; i++) {
+    let start = _now();
+    paintRuns();
+    fillRectTimes.push(_now() - start);
+  }
+
+  const fillRectAverageMs = _average(fillRectTimes);
+  if (!imageDataAvailable) {
+    return {
+      status: "image-data-unavailable",
+      fillRectAverageMs,
+      createImageData: typeof ctx.createImageData,
+      putImageData: typeof ctx.putImageData,
+    };
+  }
+
+  const imageDataTimes = [];
+  for (let i = 0; i < count; i++) {
+    const start = _now();
+    paintPixels();
+    imageDataTimes.push(_now() - start);
+  }
+  return {
+    status: "benchmarked",
+    iterations: count,
+    pixels: cw * ch,
+    fillRectAverageMs,
+    putImageDataAverageMs: _average(imageDataTimes),
+  };
+}
+
+function _now() {
+  return (typeof performance !== "undefined" && typeof performance.now === "function")
+    ? performance.now()
+    : Date.now();
+}
+
+function _average(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 /**
@@ -417,28 +620,43 @@ const _CLASS_STYLES = {
  * fillRect + fillStyle are the only canvas APIs used: both proven in UXP.
  * Returns the number of runs (fillRect calls) issued.
  */
-function _drawClassRuns(ctx, pixelClass, cw, ch) {
+function _drawClassRuns(ctx, pixelClass, cw, ch, includedClasses) {
   let currentStyle = null;
-  let runs = 0;
+  const counts = { bottomOnly: 0, topOnly: 0, overlap: 0 };
+  let runsDrawn = 0;
+  let pixelsDrawn = 0;
   for (let y = 0; y < ch; y++) {
     const rowBase = y * cw;
     let x = 0;
     while (x < cw) {
       const c = pixelClass[rowBase + x];
-      if (c === 0) { x++; continue; }
+      if (c === 0 || (includedClasses && !includedClasses.includes(c))) { x++; continue; }
       let end = x + 1;
       while (end < cw && pixelClass[rowBase + end] === c) end++;
+      if (c === 1) counts.bottomOnly += end - x;
+      else if (c === 2) counts.topOnly += end - x;
+      else if (c === 3) counts.overlap += end - x;
       const style = _CLASS_STYLES[c];
       if (style !== currentStyle) {
         ctx.fillStyle = style;
         currentStyle = style;
       }
       ctx.fillRect(x, y, end - x, 1);
-      runs++;
+      runsDrawn++;
+      pixelsDrawn += end - x;
       x = end;
     }
   }
-  return runs;
+  return { ...counts, runsDrawn, pixelsDrawn };
 }
 
-module.exports = { drawPair, drawPreviewSmokeTest, runFakeEdgePreviewDiagnostic };
+module.exports = {
+  drawPair,
+  buildPairFrame,
+  drawReference,
+  drawMoving,
+  drawEmptyPreview,
+  benchmarkMovingLayer,
+  drawPreviewSmokeTest,
+  runFakeEdgePreviewDiagnostic,
+};
