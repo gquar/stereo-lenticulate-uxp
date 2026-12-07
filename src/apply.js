@@ -8,13 +8,18 @@ async function applyToDocument(documentId, pairs, transformsByLayer, mapWidth, m
   let applied = 0;
   let skipped = 1; // The bottom reference stays fixed.
   let failed = 0;
+  let blocked = null;
 
   await ps.core.executeAsModal(async () => {
     const doc = ps.app.activeDocument;
     if (doc?.id !== documentId || doc.width !== docWidth || doc.height !== docHeight) {
-      throw new Error("The loaded document or its dimensions changed. Reload layers first.");
+      blocked = "The loaded document or its dimensions changed. Reload layers first.";
+      return;
     }
-    if (doc.selection.bounds) throw new Error("Deselect the active pixel selection before applying.");
+    if (doc.selection.bounds) {
+      blocked = "Deselect the active pixel selection before applying.";
+      return;
+    }
 
     for (const { layer, matrix } of operations) {
       const { a, b, c, d, x, y } = matrix;
@@ -44,7 +49,7 @@ async function applyToDocument(documentId, pairs, transformsByLayer, mapWidth, m
     }
   }, { commandName: "Stereo Layer Align — Apply Transforms" });
 
-  return { applied, skipped, failed };
+  return { applied, skipped, failed, blocked };
 }
 
 /**

@@ -1220,9 +1220,13 @@ async function _onApplyToDocument() {
   cancelNudgeRepeat();
   setStatus("Applying transforms…");
   try {
-    const { applied, skipped, failed } = await applyModule.applyToDocument(
+    const { applied, skipped, failed, blocked } = await applyModule.applyToDocument(
       loadedDocId, pairs, transformsByLayer, refEntry.w, refEntry.h, docDims.width, docDims.height
     );
+    if (blocked) {
+      setStatus(blocked);
+      return;
+    }
     transformsNeedReload = applied > 0;
     setStatus(
       `Applied ${applied}. Skipped ${skipped} (reference or identity).` +
