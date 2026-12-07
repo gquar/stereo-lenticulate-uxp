@@ -10,6 +10,7 @@ const app = ps.app;
 // Feature modules
 const layersModule = require("./src/layers.js");
 const uiModule     = require("./src/ui.js");
+const { wireNudgeButtons } = require("./src/nudge-buttons.js");
 const edgesModule  = require("./src/features/edges.js");
 const edgeCache    = require("./src/features/cache.js");
 const drawModule   = require("./src/preview/draw.js");
@@ -53,6 +54,7 @@ entrypoints.setup({
 
 // Pair navigation
 let currentPairIndex = 0;
+let cancelNudgeRepeat = () => {};
 
 // Layer / pair data
 let availableLayers  = []; // filtered layers from the checklist's doc
@@ -552,6 +554,7 @@ function _getPreviewPresenter() {
 }
 
 function _clearPreview() {
+  cancelNudgeRepeat();
   _pairRenderGeneration++;
   _previewSessionKey = null;
   _lastPreviewFrame = null;
@@ -917,12 +920,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // ---- Pair navigation ----
   _wireButton("btnPrevPair", async () => {
+    cancelNudgeRepeat();
     currentPairIndex = Math.max(0, currentPairIndex - 1);
     updatePairLabel();
     await renderCurrentPair();
   });
 
   _wireButton("btnNextPair", async () => {
+    cancelNudgeRepeat();
     const maxIdx = pairs.length > 0 ? pairs.length - 1 : 0;
     currentPairIndex = Math.min(maxIdx, currentPairIndex + 1);
     updatePairLabel();
@@ -949,10 +954,13 @@ document.addEventListener("DOMContentLoaded", () => {
   // ---- Nudge buttons ----
   // Step = 2 edge-map pixels (roughly 20–30 doc pixels for a ~5400-wide doc).
   const NUDGE = 2;
-  _wireButton("btnUp",    () => _nudge(0, -NUDGE));
-  _wireButton("btnDown",  () => _nudge(0, +NUDGE));
-  _wireButton("btnLeft",  () => _nudge(-NUDGE, 0));
-  _wireButton("btnRight", () => _nudge(+NUDGE, 0));
+  cancelNudgeRepeat = wireNudgeButtons({
+    document,
+    window,
+    step: NUDGE,
+    nudge: _nudge,
+    canRepeat: () => _previewVisible && Boolean(pairs[currentPairIndex]),
+  });
 
   // ---- Scale sliders ----
   _wireSlider("scaleX", (val) => {
