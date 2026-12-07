@@ -61,7 +61,7 @@ On macOS, revision `0fc49ae` passed host checks on a disposable 256 × 192 RGB d
 - The layer list loaded both pairs. Sampling restored the original visibility of the three fixture layers.
 - Scripted UXP events exercised translation, linked and independent scale, rotation, pair navigation, a single nudge, Reset Pair, and Reset All. Reset All retained the selected pair. Document bounds stayed fixed throughout the preview and reset operations.
 - Apply rejected an active pixel selection and a different document with matching dimensions. It then transformed both moving layers while keeping the bottom layer fixed. The maximum difference from independently calculated layer bounds was 0.813 document pixels. A second Apply required a reload even after Reset All.
-- A separate visible Photoshop dialog using the candidate renderer showed the blue reference and red moving edges after an 8.5° input. This check exercised loaded-frame presentation. Continuous physical dragging, a held nudge gesture, and repeated opening and closing of the installed panel still have the interactive checklist above.
+- A separate visible Photoshop dialog using the candidate renderer showed the blue reference and red moving edges after an 8.5° input. A scripted burst of slider input loaded the final frame. A scripted pointer hold repeated a nudge, then stopped on release without an extra click. The preview recovered after invoking the panel hide and show callbacks. Use the interactive checklist above to verify physical pointer input and repeated reopening of the installed panel.
 
 ### Recorded Photoshop 27.11 preview result
 
