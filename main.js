@@ -1076,33 +1076,36 @@ function _wireButton(id, handler) {
   el.addEventListener("click", handler);
 }
 
-function _updateSliderThumb(input) {
-  const thumb = input.parentElement.querySelector(".rangeThumb");
-  const min = Number(input.min);
-  const max = Number(input.max);
-  const fraction = (Number(input.value) - min) / (max - min);
-  thumb.style.left = `${100 * Math.max(0, Math.min(1, fraction))}%`;
-}
+// Use integer Spectrum ranges to preserve decimal scale and rotation steps.
+const sliderUnits = { scaleX: 200, scaleY: 200, rotate: 10 };
 
 function _wireSlider(id, handler) {
-  const input = document.getElementById(id);
-  if (!input) { console.warn(`[UI] Missing slider #${id}`); return; }
-  input.disabled = pairs.length === 0;
-  _updateSliderThumb(input);
-  input.addEventListener("input", () => {
-    if (!applyingTransforms) handler(Number(input.value));
+  const slider = document.getElementById(id);
+  if (!slider) { console.warn(`[UI] Missing slider #${id}`); return; }
+  const units = sliderUnits[id] || 1;
+  let lastInputValue;
+  const update = () => {
+    if (applyingTransforms) return;
+    const raw = Number(slider.value);
+    if (!Number.isFinite(raw)) return;
+    handler(raw / units);
+    lastInputValue = raw;
+  };
+  slider.addEventListener("input", update);
+  slider.addEventListener("change", () => {
+    // Some host interactions commit without a preceding input event.
+    if (Number(slider.value) !== lastInputValue) update();
+    lastInputValue = undefined;
+    _finalizePreviewRedraw("release");
   });
-  input.addEventListener("change", () => _finalizePreviewRedraw("release"));
-  input.addEventListener("focus", () => input.parentElement.classList.add("isFocused"));
-  input.addEventListener("blur", () => input.parentElement.classList.remove("isFocused"));
 }
 
 function _setSliderValue(id, value) {
-  const input = document.getElementById(id);
-  if (!input) return;
-  // Avoid writing back to a native range while it owns a live drag.
-  if (Number(input.value) !== value) input.value = value;
-  _updateSliderThumb(input);
+  const slider = document.getElementById(id);
+  if (!slider) return;
+  const raw = Math.round(value * (sliderUnits[id] || 1));
+  // Do not write back to a native slider while it owns a live drag.
+  if (Number(slider.value) !== raw) slider.value = raw;
 }
 
 function _translateCurrentPair(offset) {
@@ -1118,8 +1121,8 @@ function _nudge(dx, dy) {
   const pair = pairs[currentPairIndex];
   if (!pair) { setStatus("Load layers first."); return; }
   const { tx, ty } = getTransform(pair.top.id);
-  const xLimit = Number(document.getElementById("translateX").max);
-  const yLimit = Number(document.getElementById("translateY").max);
+  const xLimit = Number(document.getElementById("translateX").getAttribute("max"));
+  const yLimit = Number(document.getElementById("translateY").getAttribute("max"));
   _translateCurrentPair({
     tx: Math.min(xLimit, Math.max(-xLimit, tx + dx)),
     ty: Math.min(yLimit, Math.max(-yLimit, ty + dy)),
@@ -1154,11 +1157,15 @@ function _syncTransformControls(transform) {
   for (const [id, dimension] of [["translateX", grid?.width], ["translateY", grid?.height]]) {
     const input = document.getElementById(id);
     const limit = dimension ? Math.max(2, Math.ceil(dimension / 2)) : 128;
-    input.min = -limit;
-    input.max = limit;
+    if (Number(input.getAttribute("max")) !== limit) {
+      input.setAttribute("min", String(-limit));
+      input.setAttribute("max", String(limit));
+    }
   }
   for (const id of ["translateX", "translateY", "scaleX", "scaleY", "rotate"]) {
-    document.getElementById(id).disabled = pairs.length === 0;
+    const slider = document.getElementById(id);
+    if (pairs.length) slider.removeAttribute("disabled");
+    else slider.setAttribute("disabled", "");
   }
   _setOffsetSliders(transform);
   _setSliderValLabels(transform.sx, transform.sy);

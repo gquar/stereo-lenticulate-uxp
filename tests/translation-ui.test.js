@@ -11,13 +11,16 @@ const root = path.join(__dirname, "..");
 function loadPanel() {
   const elements = new Map();
   const markup = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  for (const [, id, min, max, value] of markup.matchAll(/<input id="([^"]+)" type="range" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"/g)) {
-    const thumb = { style: {} };
-    const input = Object.assign(new EventTarget(), {
-      min, max, value, thumb,
-      parentElement: { querySelector: () => thumb, classList: { add() {}, remove() {} } },
+  for (const [, id, min, max, value] of markup.matchAll(/<sp-slider id="([^"]+)" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"/g)) {
+    const attributes = new Map([["min", min], ["max", max], ["disabled", ""]]);
+    const slider = Object.assign(new EventTarget(), {
+      value,
+      getAttribute: name => attributes.get(name),
+      hasAttribute: name => attributes.has(name),
+      setAttribute: (name, value) => attributes.set(name, value),
+      removeAttribute: name => attributes.delete(name),
     });
-    elements.set(id, input);
+    elements.set(id, slider);
     elements.set(id + "Val", { textContent: "" });
   }
   for (const id of ["btnLeft", "btnRight", "btnUp", "btnDown", "btnResetPair", "btnNextPair", "btnPrevPair"]) {
@@ -39,7 +42,7 @@ function loadPanel() {
   });
   vm.runInContext(fs.readFileSync(path.join(root, "main.js"), "utf8"), context);
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  assert.equal(elements.get("translateX").disabled, true);
+  assert.equal(elements.get("translateX").hasAttribute("disabled"), true);
   vm.runInContext(`
     pairs = [{ bottom: { id: 1 }, top: { id: 2 } }, { bottom: { id: 2 }, top: { id: 3 } }];
     loadedDocSize = { width: 400, height: 200 };
@@ -54,13 +57,13 @@ test("translation sliders, nudge buttons and per-pair controls stay in sync", ()
   const horizontal = elements.get("translateX");
   const vertical = elements.get("translateY");
   const rotation = elements.get("rotate");
-  assert.equal(horizontal.disabled, false);
-  assert.equal(horizontal.max, 200);
-  assert.equal(vertical.max, 100);
+  assert.equal(horizontal.hasAttribute("disabled"), false);
+  assert.equal(horizontal.getAttribute("max"), "200");
+  assert.equal(vertical.getAttribute("max"), "100");
 
   horizontal.value = "50";
   horizontal.dispatchEvent(new Event("input"));
-  assert.equal(horizontal.thumb.style.left, "62.5%");
+  assert.equal(elements.get("translateXVal").textContent, "50");
   elements.get("btnRight").dispatchEvent(new Event("click"));
   assert.equal(Number(horizontal.value), 52);
   assert.equal(elements.get("translateXVal").textContent, "52");
@@ -69,15 +72,19 @@ test("translation sliders, nudge buttons and per-pair controls stay in sync", ()
   assert.equal(Number(vertical.value), -2);
   assert.equal(elements.get("translateYVal").textContent, "-2");
 
-  rotation.value = "6";
-  rotation.dispatchEvent(new Event("input"));
+  rotation.value = "63";
+  rotation.dispatchEvent(new Event("change"));
+  elements.get("scaleX").value = "201";
+  elements.get("scaleX").dispatchEvent(new Event("input"));
+  assert.equal(Number(elements.get("scaleY").value), 201);
+  assert.equal(elements.get("rotateVal").textContent, "6.3°");
   elements.get("btnNextPair").dispatchEvent(new Event("click"));
   assert.equal(Number(horizontal.value), 0);
   assert.equal(Number(rotation.value), 0);
   elements.get("btnPrevPair").dispatchEvent(new Event("click"));
   assert.equal(Number(horizontal.value), 52);
   assert.equal(Number(vertical.value), -2);
-  assert.equal(Number(rotation.value), 6);
+  assert.equal(Number(rotation.value), 63);
 
   elements.get("btnResetPair").dispatchEvent(new Event("click"));
   for (const slider of [horizontal, vertical, rotation]) assert.equal(Number(slider.value), 0);

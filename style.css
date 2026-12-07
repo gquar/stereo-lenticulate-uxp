@@ -275,75 +275,25 @@ body {
 }
 
 .transformRow .fieldLabel {
-  width: 44px;
+  width: 46px;
+}
+
+.offsetControl + .offsetControl {
+  margin-top: 6px;
+}
+
+.offsetControl .sliderRow {
+  margin-top: 0;
+}
+
+.sliderRow sp-slider {
+  flex: 1 1 0px;
+  width: 0;
+  min-width: 0;
 }
 
 .nudgeButton {
-  flex: 0 0 25px;
-  height: 25px;
-  padding: 0;
-  background: #3a3a3a;
-  border: 1px solid #666;
-  border-radius: 4px;
-  color: #eee;
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.nudgeButton:hover, .nudgeButton:focus {
-  border-color: #9bc3ff;
-}
-
-.nudgeButton:active {
-  background: #30577e;
-}
-
-.rangeControl {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 26px;
-}
-
-.rangeTrack {
-  display: block;
-  position: absolute;
-  left: 9px;
-  right: 9px;
-  top: 11px;
-  height: 4px;
-  border-radius: 2px;
-  background: #656565;
-}
-
-.rangeThumb {
-  position: absolute;
-  display: block;
-  left: 50%;
-  top: -7px;
-  margin-left: -9px;
-  width: 18px;
-  height: 18px;
-  border: 1px solid #aed0ff;
-  border-radius: 5px;
-  background: #579bff;
-  box-sizing: border-box;
-}
-
-.rangeControl.isFocused .rangeThumb {
-  border: 2px solid #fff;
-}
-
-/* The native range owns the full drag area and keyboard interaction. */
-.rangeControl input {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 100%;
-  height: 26px;
-  margin: 0;
-  opacity: 0;
-  cursor: ew-resize;
+  flex: 0 0 auto;
 }
 
 .sliderVal {
