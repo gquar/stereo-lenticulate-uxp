@@ -221,7 +221,6 @@ async function onLoadSelectedLayers() {
   currentPairIndex = 0;
   transformsByLayer = {};
   transformsNeedReload = false;
-  _syncTransformControls(IDENTITY);
   edgeCache.clear();
 
   // Lock the plugin to this document.
@@ -236,6 +235,7 @@ async function onLoadSelectedLayers() {
     loadedDocSize = null;
   }
 
+  _syncTransformControls(IDENTITY);
   uiModule.setLoadedInfo(loadedLayers.length);
   updatePairLabel();
   _updateDocInfo();
@@ -979,19 +979,18 @@ document.addEventListener("DOMContentLoaded", () => {
     canRepeat: () => _previewVisible && !applyingTransforms && Boolean(pairs[currentPairIndex]),
   });
 
+  _wireSlider("translateX", tx => _translateCurrentPair({ tx }));
+  _wireSlider("translateY", ty => _translateCurrentPair({ ty }));
+
   // ---- Scale sliders ----
   _wireSlider("scaleX", (val) => {
     if (pairs.length === 0) return;
     if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sx: val };
-    if (scaleLinked) {
-      t.sy = val;
-      _setSlidersTo(val, val);
-    } else {
-      _setSliderValLabels(t.sx, t.sy);
-    }
+    if (scaleLinked) t.sy = val;
     _setTransform(layerId, t);
+    _setSliderValLabels(t.sx, t.sy);
     deferPreviewRedraw();
   });
 
@@ -1000,13 +999,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sy: val };
-    if (scaleLinked) {
-      t.sx = val;
-      _setSlidersTo(val, val);
-    } else {
-      _setSliderValLabels(t.sx, t.sy);
-    }
+    if (scaleLinked) t.sx = val;
     _setTransform(layerId, t);
+    _setSliderValLabels(t.sx, t.sy);
     deferPreviewRedraw();
   });
 
@@ -1016,12 +1011,6 @@ document.addEventListener("DOMContentLoaded", () => {
     _setTransform(pair.top.id, { ...getTransform(pair.top.id), angle });
     _setRotationLabel(angle);
     deferPreviewRedraw();
-  });
-
-  // Queue one final frame when the slider is released.
-  ["scaleX", "scaleY", "rotate"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener("change", () => _finalizePreviewRedraw("release"));
   });
 
   // ---- Scale link toggle ----
@@ -1087,50 +1076,93 @@ function _wireButton(id, handler) {
   el.addEventListener("click", handler);
 }
 
-function _wireSlider(id, handler) {
-  const el = document.getElementById(id);
-  if (!el) { console.warn(`[UI] Missing slider #${id}`); return; }
-  el.addEventListener("input", (e) => handler(parseFloat(e.target.value)));
+function _updateSliderThumb(input) {
+  const thumb = input.parentElement.querySelector(".rangeThumb");
+  const min = Number(input.min);
+  const max = Number(input.max);
+  const fraction = (Number(input.value) - min) / (max - min);
+  thumb.style.left = `${100 * Math.max(0, Math.min(1, fraction))}%`;
 }
 
-function _nudge(dx, dy) {
-  if (pairs.length === 0) { setStatus("Load layers first."); return; }
-  const layerId = pairs[currentPairIndex].top.id;
-  const t = getTransform(layerId);
-  // Rapid nudge clicks coalesce the same way as live slider input.
-  _setTransform(layerId, { ...t, tx: t.tx + dx, ty: t.ty + dy });
+function _wireSlider(id, handler) {
+  const input = document.getElementById(id);
+  if (!input) { console.warn(`[UI] Missing slider #${id}`); return; }
+  input.disabled = pairs.length === 0;
+  _updateSliderThumb(input);
+  input.addEventListener("input", () => {
+    if (!applyingTransforms) handler(Number(input.value));
+  });
+  input.addEventListener("change", () => _finalizePreviewRedraw("release"));
+  input.addEventListener("focus", () => input.parentElement.classList.add("isFocused"));
+  input.addEventListener("blur", () => input.parentElement.classList.remove("isFocused"));
+}
+
+function _setSliderValue(id, value) {
+  const input = document.getElementById(id);
+  if (!input) return;
+  // Avoid writing back to a native range while it owns a live drag.
+  if (Number(input.value) !== value) input.value = value;
+  _updateSliderThumb(input);
+}
+
+function _translateCurrentPair(offset) {
+  const pair = pairs[currentPairIndex];
+  if (!pair || applyingTransforms) return;
+  const transform = { ...getTransform(pair.top.id), ...offset };
+  _setTransform(pair.top.id, transform);
+  _setOffsetSliders(transform);
   deferPreviewRedraw();
 }
 
-function _setSlidersTo(sx, sy) {
-  const slX = document.getElementById("scaleX");
-  const slY = document.getElementById("scaleY");
-  // Only write when the value actually differs: programmatic .value writes to
-  // Spectrum sliders trigger component re-render work on every drag event,
-  // and writing to the slider currently being dragged fights the drag.
-  if (slX && parseFloat(slX.value) !== sx) slX.value = sx;
-  if (slY && parseFloat(slY.value) !== sy) slY.value = sy;
-  _setSliderValLabels(sx, sy);
+function _nudge(dx, dy) {
+  const pair = pairs[currentPairIndex];
+  if (!pair) { setStatus("Load layers first."); return; }
+  const { tx, ty } = getTransform(pair.top.id);
+  const xLimit = Number(document.getElementById("translateX").max);
+  const yLimit = Number(document.getElementById("translateY").max);
+  _translateCurrentPair({
+    tx: Math.min(xLimit, Math.max(-xLimit, tx + dx)),
+    ty: Math.min(yLimit, Math.max(-yLimit, ty + dy)),
+  });
+}
+
+function _setOffsetSliders({ tx, ty }) {
+  _setSliderValue("translateX", tx);
+  _setSliderValue("translateY", ty);
+  document.getElementById("translateXVal").textContent = String(tx);
+  document.getElementById("translateYVal").textContent = String(ty);
 }
 
 /** Update the inert fixed-width numeric readouts next to each scale slider. */
 function _setSliderValLabels(sx, sy) {
   const valX = document.getElementById("scaleXVal");
   const valY = document.getElementById("scaleYVal");
+  _setSliderValue("scaleX", sx);
+  _setSliderValue("scaleY", sy);
   if (valX) valX.textContent = Number(sx).toFixed(2);
   if (valY) valY.textContent = Number(sy).toFixed(2);
 }
 
 function _setRotationLabel(angle) {
+  _setSliderValue("rotate", angle);
   const label = document.getElementById("rotateVal");
   if (label) label.textContent = `${angle.toFixed(1)}°`;
 }
 
-function _syncTransformControls({ sx, sy, angle }) {
-  _setSlidersTo(sx, sy);
-  const slider = document.getElementById("rotate");
-  if (slider && Number(slider.value) !== angle) slider.value = angle;
-  _setRotationLabel(angle);
+function _syncTransformControls(transform) {
+  const grid = loadedDocSize && _computeTargetSize(loadedDocSize.width, loadedDocSize.height, 512);
+  for (const [id, dimension] of [["translateX", grid?.width], ["translateY", grid?.height]]) {
+    const input = document.getElementById(id);
+    const limit = dimension ? Math.max(2, Math.ceil(dimension / 2)) : 128;
+    input.min = -limit;
+    input.max = limit;
+  }
+  for (const id of ["translateX", "translateY", "scaleX", "scaleY", "rotate"]) {
+    document.getElementById(id).disabled = pairs.length === 0;
+  }
+  _setOffsetSliders(transform);
+  _setSliderValLabels(transform.sx, transform.sy);
+  _setRotationLabel(transform.angle);
 }
 
 // ---------------------------------------------------------------------------

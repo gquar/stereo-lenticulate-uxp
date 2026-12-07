@@ -65,32 +65,57 @@
         <section class="section" id="transformSection">
           <h3 class="sectionLabel">Transform</h3>
 
-          <div class="row rowBetween">
-            <span class="fieldLabel">Offset</span>
-            <div class="nudgeCluster">
-              <sp-button id="btnUp"    variant="secondary" size="s">&#9650;</sp-button>
-              <sp-button id="btnLeft"  variant="secondary" size="s">&#9664;</sp-button>
-              <sp-button id="btnRight" variant="secondary" size="s">&#9654;</sp-button>
-              <sp-button id="btnDown"  variant="secondary" size="s">&#9660;</sp-button>
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset X</span>
+            <button id="btnLeft" class="nudgeButton" type="button" aria-label="Nudge left">&#9664;</button>
+            <div class="rangeControl">
+              <span class="rangeTrack" aria-hidden="true"><span class="rangeThumb"></span></span>
+              <input id="translateX" type="range" min="-128" max="128" step="1" value="0"
+                aria-label="Horizontal offset in preview pixels" />
             </div>
+            <button id="btnRight" class="nudgeButton" type="button" aria-label="Nudge right">&#9654;</button>
+            <span id="translateXVal" class="sliderVal">0</span>
           </div>
 
-          <div class="row rowBetween">
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset Y</span>
+            <button id="btnUp" class="nudgeButton" type="button" aria-label="Nudge up">&#9650;</button>
+            <div class="rangeControl">
+              <span class="rangeTrack" aria-hidden="true"><span class="rangeThumb"></span></span>
+              <input id="translateY" type="range" min="-128" max="128" step="1" value="0"
+                aria-label="Vertical offset in preview pixels" />
+            </div>
+            <button id="btnDown" class="nudgeButton" type="button" aria-label="Nudge down">&#9660;</button>
+            <span id="translateYVal" class="sliderVal">0</span>
+          </div>
+
+          <div class="row transformRow">
             <span class="fieldLabel">Scale X</span>
-            <input id="scaleX" type="range" min="0.5" max="2.0" step="0.005" value="1.0" class="scaleSlider" />
+            <div class="rangeControl">
+              <span class="rangeTrack" aria-hidden="true"><span class="rangeThumb"></span></span>
+              <input id="scaleX" type="range" min="0.5" max="2.0" step="0.005" value="1.0"
+                aria-label="Scale X" />
+            </div>
             <span id="scaleXVal" class="sliderVal">1.00</span>
           </div>
 
-          <div class="row rowBetween">
+          <div class="row transformRow">
             <span class="fieldLabel">Scale Y</span>
-            <input id="scaleY" type="range" min="0.5" max="2.0" step="0.005" value="1.0" class="scaleSlider" />
+            <div class="rangeControl">
+              <span class="rangeTrack" aria-hidden="true"><span class="rangeThumb"></span></span>
+              <input id="scaleY" type="range" min="0.5" max="2.0" step="0.005" value="1.0"
+                aria-label="Scale Y" />
+            </div>
             <span id="scaleYVal" class="sliderVal">1.00</span>
           </div>
 
-          <div class="row rowBetween">
+          <div class="row transformRow">
             <span class="fieldLabel">Rotation</span>
-            <input id="rotate" type="range" min="-15" max="15" step="0.1" value="0"
-              aria-label="Rotation in degrees" class="scaleSlider" />
+            <div class="rangeControl">
+              <span class="rangeTrack" aria-hidden="true"><span class="rangeThumb"></span></span>
+              <input id="rotate" type="range" min="-15" max="15" step="0.1" value="0"
+                aria-label="Rotation in degrees" />
+            </div>
             <span id="rotateVal" class="sliderVal">0.0°</span>
           </div>
 

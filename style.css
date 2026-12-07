@@ -160,7 +160,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  overflow: hidden; /* the column itself never scrolls */
+  overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
   border-radius: 4px;
   padding: 8px;
@@ -219,7 +220,7 @@ body {
   margin-top: 0;
 }
 
-/* Source layer checklist — the ONLY internally-scrolling element */
+/* Keep the layer list compact inside the scrolling control column. */
 .layerChecklist {
   max-height: 140px;
   overflow-y: auto;
@@ -273,49 +274,76 @@ body {
   color: #ddd;
 }
 
-/* Nudge cluster: compact 4-button row instead of a bulky 2x2 grid */
-.nudgeCluster {
-  display: flex;
-  gap: 4px;
+.transformRow .fieldLabel {
+  width: 44px;
 }
 
-.nudgeCluster sp-button {
-  min-width: 28px;
+.nudgeButton {
+  flex: 0 0 25px;
+  height: 25px;
+  padding: 0;
+  background: #3a3a3a;
+  border: 1px solid #666;
+  border-radius: 4px;
+  color: #eee;
+  font-size: 10px;
+  cursor: pointer;
 }
 
-/* Scale sliders: native <input type="range"> for perf + a Photoshop-flatter
-   look (Spectrum's sp-slider ships a shadow-DOM circular thumb that cannot
-   be restyled). Fixed-width value readout so digits changing never reflows
-   the row. */
-.scaleSlider {
+.nudgeButton:hover, .nudgeButton:focus {
+  border-color: #9bc3ff;
+}
+
+.nudgeButton:active {
+  background: #30577e;
+}
+
+.rangeControl {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
-  -webkit-appearance: none;
-  appearance: none;
-  height: 3px;
-  border-radius: 2px;
-  background: #555;
-  outline: none;
+  height: 26px;
 }
 
-.scaleSlider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 11px;
-  height: 11px;
+.rangeTrack {
+  display: block;
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  top: 11px;
+  height: 4px;
   border-radius: 2px;
-  background: #4d94ff;
-  cursor: pointer;
-  border: none;
+  background: #656565;
 }
 
-.scaleSlider::-moz-range-thumb {
-  width: 11px;
-  height: 11px;
-  border-radius: 2px;
-  background: #4d94ff;
-  cursor: pointer;
-  border: none;
+.rangeThumb {
+  position: absolute;
+  display: block;
+  left: 50%;
+  top: -7px;
+  margin-left: -9px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #aed0ff;
+  border-radius: 5px;
+  background: #579bff;
+  box-sizing: border-box;
+}
+
+.rangeControl.isFocused .rangeThumb {
+  border: 2px solid #fff;
+}
+
+/* The native range owns the full drag area and keyboard interaction. */
+.rangeControl input {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 26px;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
 }
 
 .sliderVal {

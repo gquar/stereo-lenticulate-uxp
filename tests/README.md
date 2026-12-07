@@ -11,6 +11,7 @@ These tests exercise only pure JavaScript paths:
 - `preview-presenter.test.js` uses mocked animation frames, images, and object URLs to check coalesced requests, a bounded queue retaining only the latest pending state, double buffering, load failures, reset/dispose behavior, and resource cleanup.
 - `image-blob-frame.test.js` checks the ImageBlob byte adapter's opaque `[A,R,G,B]` conversion, including a multi-row frame backed by a nonzero-offset view.
 - `nudge-buttons.test.js` uses mock events and a fake clock to verify single clicks, press-and-hold repetition, release, and cancellation.
+- `translation-ui.test.js` drives the panel handlers with mock elements to check slider and nudge synchronization, pair navigation, and reset.
 - `rotation.test.js` checks the preview pivot and rotation direction, three-layer transform composition, and placement of cropped pixels in the document grid.
 
 They do **not** load Photoshop, call UXP APIs, test `imaging.getPixels()`, reproduce slider event timing, inspect pixels actually presented by the UXP canvas, or detect flicker/near-blank presentation. Passing `npm test` is not evidence that the Photoshop preview is visually stable. That still requires a Photoshop/UXP run.
@@ -26,9 +27,9 @@ The preview now swaps loaded image frames live during slider interaction without
 3. Exercise reset, load/switch pair, refresh, and panel close/reopen; verify the preview recovers and stale frames do not reappear.
 4. If inspecting `window.__getPreviewDiagnostics()`, use it to inspect queue state and `lastLoadedFrame`. Callback timings describe work completion; they do not establish when or whether the screen presented those pixels.
 
-### Press-and-hold nudge retest
+### Translation slider and nudge retest
 
-1. With a pair loaded, click each arrow once and check that the moving edge map shifts by one step in the expected direction. Focus an arrow and activate it with Space and Enter to check keyboard input.
+1. With a pair loaded, drag Offset X and Offset Y. Check that the adjacent value and the preview match, and that the thumb stays in sync when an end button nudges the same axis. Click each arrow once and check that the moving edge map shifts by one step in the expected direction. Focus an arrow and activate it with Space and Enter to check keyboard input.
 2. Hold an arrow until it repeats, then release over the button. Check that it stops immediately with no extra step and the preview settles at the last offset.
 3. Hold again, move the pointer outside the button, and release. Repeat with panel focus loss or a panel hide. Check that reopening or switching pairs does not resume the repeat.
 
