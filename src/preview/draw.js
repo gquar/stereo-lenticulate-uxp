@@ -17,6 +17,8 @@
 
 "use strict";
 
+const { pairMatrix } = require("../transform.js");
+
 // Per-frame draw logging is off by default: console output during slider
 // drags is measurable overhead. Flip to true when debugging the renderer.
 const DEBUG_DRAW_LOGS = false;
@@ -521,26 +523,31 @@ function _classifyEdges(pixelClass, cw, ch, entry, myClass, transform) {
   const { w, h, edges } = entry;
   const scaleX = cw / w;
   const scaleY = ch / h;
-  let tx = (transform && transform.tx != null) ? transform.tx : 0;
-  let ty = (transform && transform.ty != null) ? transform.ty : 0;
-  let sx = (transform && transform.sx != null) ? transform.sx : 1;
-  let sy = (transform && transform.sy != null) ? transform.sy : 1;
+  const { a, b, c, d, x: offsetX, y: offsetY } = pairMatrix(transform, w, h);
+  if (b !== 0 || c !== 0) {
+    const det = a * d - b * c;
+    for (let y = 0; y < ch; y++) {
+      const shiftedY = y / scaleY - offsetY;
+      for (let x = 0; x < cw; x++) {
+        const shiftedX = x / scaleX - offsetX;
+        const sx = Math.round((d * shiftedX - b * shiftedY) / det);
+        const sy = Math.round((a * shiftedY - c * shiftedX) / det);
+        if (sx >= 0 && sx < w && sy >= 0 && sy < h && edges[sy * w + sx]) {
+          pixelClass[y * cw + x] |= myClass;
+        }
+      }
+    }
+    return;
+  }
 
-  if (!Number.isFinite(tx)) tx = 0;
-  if (!Number.isFinite(ty)) ty = 0;
-  if (!Number.isFinite(sx) || sx <= 0) sx = 1;
-  if (!Number.isFinite(sy) || sy <= 0) sy = 1;
-
-  const halfW = w / 2;
-  const halfH = h / 2;
   // Reuse X coordinates across rows; no full transformed-mask allocation.
   const sourceX = new Int32Array(cw);
   for (let x = 0; x < cw; x++) {
-    const ex = Math.round((x / scaleX - halfW - tx) / sx + halfW);
+    const ex = Math.round((x / scaleX - offsetX) / a);
     sourceX[x] = ex >= 0 && ex < w ? ex : -1;
   }
   for (let y = 0; y < ch; y++) {
-    const sourceY = Math.round((y / scaleY - halfH - ty) / sy + halfH);
+    const sourceY = Math.round((y / scaleY - offsetY) / d);
     if (sourceY < 0 || sourceY >= h) continue;
     const sourceRow = sourceY * w;
     const targetRow = y * cw;

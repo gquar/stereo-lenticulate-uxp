@@ -11,6 +11,7 @@ These tests exercise only pure JavaScript paths:
 - `preview-presenter.test.js` uses mocked animation frames, images, and object URLs to check coalesced requests, a bounded queue retaining only the latest pending state, double buffering, load failures, reset/dispose behavior, and resource cleanup.
 - `image-blob-frame.test.js` checks the ImageBlob byte adapter's opaque `[A,R,G,B]` conversion, including a multi-row frame backed by a nonzero-offset view.
 - `nudge-buttons.test.js` uses mock events and a fake clock to verify single clicks, press-and-hold repetition, release, and cancellation.
+- `rotation.test.js` checks the preview pivot and rotation direction, three-layer transform composition, and placement of cropped pixels in the document grid.
 
 They do **not** load Photoshop, call UXP APIs, test `imaging.getPixels()`, reproduce slider event timing, inspect pixels actually presented by the UXP canvas, or detect flicker/near-blank presentation. Passing `npm test` is not evidence that the Photoshop preview is visually stable. That still requires a Photoshop/UXP run.
 
@@ -30,6 +31,15 @@ The preview now swaps loaded image frames live during slider interaction without
 1. With a pair loaded, click each arrow once and check that the moving edge map shifts by one step in the expected direction. Focus an arrow and activate it with Space and Enter to check keyboard input.
 2. Hold an arrow until it repeats, then release over the button. Check that it stops immediately with no extra step and the preview settles at the last offset.
 3. Hold again, move the pointer outside the button, and release. Repeat with panel focus loss or a panel hide. Check that reopening or switching pairs does not resume the repeat.
+
+### Rotation and Apply retest
+
+1. In a disposable three-layer document, place asymmetric landmarks away from the canvas centre. Load all three layers and hide unselected artwork that could affect the sampled composite.
+2. On the first pair, nudge, unlink and adjust scale, and drag Rotation in each direction. Positive angles turn clockwise. Switch pairs, give the next pair a different rotation, then return to confirm the slider restores the first pair's angle. Reset a pair and confirm the angle and preview return to identity.
+3. With mixed transforms on both pairs, Apply. Compare the new layer landmarks with the accumulated alignment, leaving the bottom reference fixed. Reload before a second Apply. Try Apply with a pixel selection or a different document active and confirm Photoshop makes no changes.
+4. If the fixture uses transparent layers, confirm their previews retain the original position on the document canvas.
+
+A Photoshop 2027 script exercised the same Apply code with three synthetic off-centre pixel layers. Both moving layers applied successfully, the bottom reference stayed fixed, and all resulting bounds were within one pixel of the independently calculated corners. The script also checked the white-matted composite. Slider and panel event behavior require the interactive retest above.
 
 ### Scaling coherence retest
 
