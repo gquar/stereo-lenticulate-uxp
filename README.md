@@ -4,9 +4,15 @@ Stereo Lenticulate is an Adobe Photoshop UXP panel for **manually aligning stere
 
 The current workflow is **Stereo Align**. Lenticular interlacing and output-layer generation are planned.
 
-![Two synthetic stereo previews. The left image shows offset blue and red building outlines. The right image shows the aligned outlines in charcoal.](docs/alignment-preview.png)
+| Before alignment | After alignment |
+| --- | --- |
+| <img src="docs/alignment-before.png" width="380" alt="Before alignment, the blue and red edges of the car are visibly offset around the roof and wheels."> | <img src="docs/alignment-after.png" width="380" alt="After manual alignment, the blue and red edges sit closer together around the roof, body, and wheels."> |
 
-*Output from the plugin’s frame renderer on a synthetic pair. Left shows the initial offset. Right shows the same pair after applying the known translation in the preview. Blue marks the reference, red marks the moving layer, and charcoal marks overlapping edges.*
+*Stereo Lenticulate previews of a car photographed from two viewpoints. Blue marks the reference layer, red marks the moving layer, and charcoal marks overlapping edges.*
+
+## Where it helps
+
+Stereo artists and photographers can use the panel to correct framing offsets or tilt in left and right drawings or photos before making side-by-side stereograms, stereoscope prints, or red/cyan anaglyphs. The same pairwise workflow helps prepare a sequence of viewpoints for a lenticular print before interlacing, or refine the alignment of digitized stereographs.
 
 ## Try it in Photoshop
 
