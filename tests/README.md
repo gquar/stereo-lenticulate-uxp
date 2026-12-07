@@ -7,6 +7,7 @@ These tests exercise only pure JavaScript paths:
 - `edges.test.js` checks that flat RGB pixels produce no edges and a hard brightness boundary produces a binary Sobel edge mask.
 - `preview-draw.test.js` gives the renderers a mocked canvas context and checks fill commands, class counts, and that a moving-layer redraw clears only its overlay while leaving the reference canvas untouched.
 - `preview-frame.test.js` checks that the pure RGB frame builder matches the canvas renderer across transforms, clipping, overlap, and missing inputs, and that returned buffers remain independent.
+- `preview-resampling.test.js` checks inverse nearest-neighbor mask scaling against independently transformed pixel footprints, including fractional and unequal scales, intentional gaps, separate objects, exact overlap colors, clipping, nudges, and reset.
 - `preview-presenter.test.js` uses mocked animation frames, images, and object URLs to check coalesced requests, a bounded queue retaining only the latest pending state, double buffering, load failures, reset/dispose behavior, and resource cleanup.
 - `image-blob-frame.test.js` checks the ImageBlob byte adapter's opaque `[A,R,G,B]` conversion, including a multi-row frame backed by a nonzero-offset view.
 
@@ -22,6 +23,17 @@ The preview now swaps loaded image frames live during slider interaction without
 2. Confirm blue stationary edges and red moving edges appear on white, with dark overlap pixels.
 3. Exercise reset, load/switch pair, refresh, and panel close/reopen; verify the preview recovers and stale frames do not reappear.
 4. If inspecting `window.__getPreviewDiagnostics()`, use it to inspect queue state and `lastLoadedFrame`. Callback timings describe work completion; they do not establish when or whether the screen presented those pixels.
+
+### Scaling coherence retest
+
+Hold the layer pair, extraction resolution, and panel size fixed. Use a pair with straight building edges, thin curves or diagonals, and separate objects or intentional openings. Inspect the identity preview first: gaps already present in the edge mask are expected to enlarge with the content.
+
+1. With scales linked, compare 1.00, just above 1.00 (one slider step), 1.25, 1.50, 1.75, and 2.00. Check that continuous lines do not acquire extra holes and that thickness does not abruptly double at the first step.
+2. Drag continuously and make large jumps, then release. Check responsiveness, shimmer, flicker, blank frames, and the exact final transform. A successful image-load callback alone cannot pass this check.
+3. Unlink the axes and enlarge one at a time. Check that openings and separate boundaries remain distinct, including near the preview borders. Exercise nudges and Reset Pair, verifying the stationary reference and identity geometry.
+4. Check reduction down to 0.50 separately. Nearest-neighbor sampling can discard thin features during reduction; record whether that makes alignment less useful. This renderer does not infer missing boundaries or provide antialiasing.
+
+Passing the Node suite establishes computed geometry only. Record the Photoshop visual result separately before accepting the scaling change.
 
 ### Latest host result (2026-11-06)
 

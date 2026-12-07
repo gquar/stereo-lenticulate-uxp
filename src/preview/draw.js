@@ -508,101 +508,46 @@ function _countEdges(edges) {
 }
 
 /**
- * Return a cached flat list of edge-pixel indices for an entry.
- * Built once per entry (lazily, memoised on the entry object) so transform
- * redraws iterate only actual edge points instead of rescanning the full
- * w×h mask every frame.
- */
-function _getEdgePoints(entry) {
-  if (entry.points) return entry.points;
-  const edges = entry.edges;
-  let n = 0;
-  for (let i = 0; i < edges.length; i++) if (edges[i]) n++;
-  const points = new Int32Array(n);
-  let j = 0;
-  for (let i = 0; i < edges.length; i++) if (edges[i]) points[j++] = i;
-  entry.points = points;
-  console.log(`[DRAW] cached ${n} edge point(s) for ${entry.w}×${entry.h} map`);
-  return points;
-}
-
-/**
- * Mark edge pixels from one layer into pixelClass[].
+ * Resample the binary mask by pulling each destination pixel back through
+ * the inverse transform. Source pixel centres are integer coordinates, as
+ * in the previous forward mapper; the pivot remains (w/2, h/2).
  *
- * pixelClass – Uint8Array, length cw*ch, 0 = unset
- * myClass    – 1 (bottom) or 2 (top)
- * transform  – { tx, ty, sx, sy } or null
- *
- * Iterates the entry's cached edge-point list (not the full mask). Forward
- * mapping leaves gaps when scaling up, so each transformed point is stamped
- * as a small stampW×stampH block sized from the scale factors (clamped to 3)
- * to keep lines visually continuous.
- *
- * Overlap rule: if a pixel is already set to the OTHER class, it becomes 3.
+ * Nearest-neighbour preserves the mask's values and existing gaps. Unlike
+ * rounded point stamps, its footprint does not jump to 2px just above 1x
+ * or stop growing at 3px. This does not infer missing object boundaries.
+ * Minification can still discard thin features; no antialiasing is implied.
  */
 function _classifyEdges(pixelClass, cw, ch, entry, myClass, transform) {
-  const { w, h } = entry;
-  const points = _getEdgePoints(entry);
-
-  // Scale: edge-map coords → canvas pixel coords (usually 1:1)
+  const { w, h, edges } = entry;
   const scaleX = cw / w;
   const scaleY = ch / h;
-
   let tx = (transform && transform.tx != null) ? transform.tx : 0;
   let ty = (transform && transform.ty != null) ? transform.ty : 0;
   let sx = (transform && transform.sx != null) ? transform.sx : 1;
   let sy = (transform && transform.sy != null) ? transform.sy : 1;
 
-  // Defensive: never let a bad transform blank the layer.
   if (!Number.isFinite(tx)) tx = 0;
   if (!Number.isFinite(ty)) ty = 0;
   if (!Number.isFinite(sx) || sx <= 0) sx = 1;
   if (!Number.isFinite(sy) || sy <= 0) sy = 1;
 
-  const hasTransform = (tx !== 0 || ty !== 0 || sx !== 1 || sy !== 1);
   const halfW = w / 2;
   const halfH = h / 2;
-
-  // Stamp size: when the effective scale exceeds 1, neighbouring source
-  // pixels map >1px apart, so grow the drawn point to fill the gap.
-  // Clamped to 3px so edges never become blobs.
-  const stampW = Math.max(1, Math.min(3, Math.ceil(sx * scaleX)));
-  const stampH = Math.max(1, Math.min(3, Math.ceil(sy * scaleY)));
-
-  for (let p = 0; p < points.length; p++) {
-    const idx0 = points[p];
-    const ex = idx0 % w;
-    const ey = (idx0 - ex) / w;
-
-    let px, py;
-    if (hasTransform) {
-      // Shift to centre, apply scale + translate, shift back.
-      const srcX = (ex - halfW) * sx + tx + halfW;
-      const srcY = (ey - halfH) * sy + ty + halfH;
-      px = Math.round(srcX * scaleX);
-      py = Math.round(srcY * scaleY);
-    } else {
-      px = Math.round(ex * scaleX);
-      py = Math.round(ey * scaleY);
-    }
-
-    // Stamp a stampW×stampH block at (px, py), clipped to the canvas.
-    for (let dy = 0; dy < stampH; dy++) {
-      const yy = py + dy;
-      if (yy < 0 || yy >= ch) continue;
-      const rowBase = yy * cw;
-      for (let dx = 0; dx < stampW; dx++) {
-        const xx = px + dx;
-        if (xx < 0 || xx >= cw) continue;
-
-        const idx = rowBase + xx;
-        const existing = pixelClass[idx];
-        if (existing === 0) {
-          pixelClass[idx] = myClass;       // first writer
-        } else if (existing !== myClass && existing !== 3) {
-          pixelClass[idx] = 3;             // two different layers → overlap
-        }
-      }
+  // Reuse X coordinates across rows; no full transformed-mask allocation.
+  const sourceX = new Int32Array(cw);
+  for (let x = 0; x < cw; x++) {
+    const ex = Math.round((x / scaleX - halfW - tx) / sx + halfW);
+    sourceX[x] = ex >= 0 && ex < w ? ex : -1;
+  }
+  for (let y = 0; y < ch; y++) {
+    const sourceY = Math.round((y / scaleY - halfH - ty) / sy + halfH);
+    if (sourceY < 0 || sourceY >= h) continue;
+    const sourceRow = sourceY * w;
+    const targetRow = y * cw;
+    for (let x = 0; x < cw; x++) {
+      const ex = sourceX[x];
+      if (ex < 0 || ex >= w || !edges[sourceRow + ex]) continue;
+      pixelClass[targetRow + x] |= myClass;
     }
   }
 }
