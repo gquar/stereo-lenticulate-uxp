@@ -1,0 +1,12 @@
+Stereo Lenticulate
+
+This project was adapted from Adobe Inc.'s Photoshop starter template
+(@adobe/uxp-template-ps-starter) distributed with Adobe UXP Developer Tools
+under the Apache License, Version 2.0.
+
+The project modifies the starter's README.md, index.html, main.js, and
+manifest.json. The four theme and resolution variants under icons/ are
+unchanged files from that template. The Apache License text is in LICENSE.
+
+Template documentation
+https://developer.adobe.com/photoshop/uxp/2022/guides/devtool/plugin-management

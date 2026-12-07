@@ -23,7 +23,7 @@ function loadPanel() {
     elements.set(id, slider);
     elements.set(id + "Val", { textContent: "" });
   }
-  for (const id of ["btnLeft", "btnRight", "btnUp", "btnDown", "btnResetPair", "btnNextPair", "btnPrevPair"]) {
+  for (const id of ["btnLeft", "btnRight", "btnUp", "btnDown", "btnResetPair", "btnResetAll", "btnNextPair", "btnPrevPair"]) {
     elements.set(id, new EventTarget());
   }
 
@@ -123,4 +123,33 @@ test("the icon toggle reflects linked scale and switches between independent and
   scaleY.value = "220";
   scaleY.dispatchEvent(new Event("input"));
   assert.equal(Number(scaleX.value), 220);
+});
+
+
+test("Reset All clears both pairs while keeping the current pair selected", () => {
+  const elements = loadPanel();
+  const horizontal = elements.get("translateX");
+  const vertical = elements.get("translateY");
+  const rotation = elements.get("rotate");
+  horizontal.value = "35";
+  horizontal.dispatchEvent(new Event("input"));
+  elements.get("btnNextPair").dispatchEvent(new Event("click"));
+  vertical.value = "-22";
+  vertical.dispatchEvent(new Event("input"));
+  rotation.value = "44";
+  rotation.dispatchEvent(new Event("input"));
+
+  elements.get("btnResetAll").dispatchEvent(new Event("click"));
+  assert.equal(Number(vertical.value), 0);
+  assert.equal(Number(rotation.value), 0);
+
+  elements.get("btnPrevPair").dispatchEvent(new Event("click"));
+  assert.equal(Number(horizontal.value), 0);
+
+  // A nudge after reset belongs to this pair and stays here on navigation.
+  elements.get("btnRight").dispatchEvent(new Event("click"));
+  elements.get("btnNextPair").dispatchEvent(new Event("click"));
+  assert.equal(Number(horizontal.value), 0);
+  elements.get("btnPrevPair").dispatchEvent(new Event("click"));
+  assert.equal(Number(horizontal.value), 2);
 });

@@ -22,7 +22,7 @@ You need Adobe Photoshop and the [UXP Developer Tool](https://developer.adobe.co
 2. In UXP Developer Tool, choose **Add Plugin**, select this checkout’s `manifest.json`, and click **Load**.
 3. In Photoshop, open **Plugins → Stereo Lenticulate → Stereo Lenticulate**.
 4. Open a document with at least two visible image layers. Start with a copy of the document, deselect any active pixel selection, and hide unrelated visible artwork.
-5. In **Source Layers**, select the frames and click **Load Frames**. For each pair, align the red edges to the blue reference. Use the offset sliders or hold the arrow buttons to nudge. Use the link icon to switch between uniform and independent scale controls.
+5. In **Source Layers**, select the frames and click **Load Frames**. For each pair, align the red edges to the blue reference. Use the offset sliders or hold the arrow buttons to nudge. Use the link icon to switch between uniform and independent scale controls. **Reset Pair** clears the current pair’s preview adjustments. **Reset All** clears the adjustments for every loaded pair.
 6. Click **Apply to Document** to transform the layers. The bottom reference stays fixed. Reload frames before applying another alignment.
 
 If UXP Developer Tool already has an entry for the same plugin from a different checkout, switch that entry to the intended manifest before reloading. [Adobe’s plugin management instructions](https://developer.adobe.com/uxp/guides/how-to/udt-deep-dive/plugin-management)
@@ -45,4 +45,6 @@ npm test
 
 The suite covers mask geometry, transform composition, slider state, and frame scheduling. The Photoshop 2027 host check used a synthetic three-layer document. The two moving layers applied successfully, the bottom reference stayed fixed, and the resulting bounds were within one pixel of the independently calculated bounds. Use the [test and Photoshop retest guide](tests/README.md) to check interactive presentation and Apply on your host.
 
-See [LICENSE](LICENSE) for the repository license.
+## Attribution
+
+The plugin started from Adobe Inc.’s Photoshop UXP starter template. The four starter icons are unchanged. See [NOTICE](NOTICE) for provenance and [LICENSE](LICENSE) for the Apache-2.0 text.

@@ -1,3 +1,4 @@
+// Modified from the Adobe UXP Developer Tools Photoshop starter template.
 // main.js  — Orchestration only.
 // All domain logic lives in src/ modules.
 
@@ -26,10 +27,7 @@ const { documentPixels } = require("./src/features/document-pixels.js");
 
 let domReady = false;
 
-const showAlert = () => { alert("This is an alert message"); };
-
 entrypoints.setup({
-  commands: { showAlert },
   panels: {
     vanilla: {
       show() {
@@ -70,9 +68,6 @@ let transformsNeedReload = false;
 
 // Scale-link toggle (uniform scaling by default)
 let scaleLinked = true;
-
-// "Show Only This Pair" toggle state
-let pairIsolated = false;
 
 // Document tracking
 let checklistDocId  = null; // doc whose layers are currently shown in the checklist
@@ -960,8 +955,6 @@ document.addEventListener("DOMContentLoaded", () => {
     await renderCurrentPair();
   });
 
-  _wireButton("btnToggleTwoVisible", _togglePairIsolation);
-
   // ---- Lenticulate placeholder: collapse/expand only, no functionality ----
   // (collapsed-div pattern; UXP does not support <details>/<summary>)
   const lentSection = document.getElementById("lenticulateSection");
@@ -1035,16 +1028,8 @@ document.addEventListener("DOMContentLoaded", () => {
     setStatus(`Scale: ${scaleLinked ? "uniform (linked)" : "free (unlinked)"}`);
   });
 
-  // ---- Reset pair ----
-  _wireButton("btnResetPair", () => {
-    if (pairs.length === 0) { setStatus("No pair loaded."); return; }
-    _clearPreview();
-    const layerId = pairs[currentPairIndex].top.id;
-    _setTransform(layerId, IDENTITY);
-    _syncTransformControls(IDENTITY);
-    setStatus("Reset current pair transform.");
-    renderCurrentPair();
-  });
+  _wireButton("btnResetPair", () => _resetAlignment(false));
+  _wireButton("btnResetAll", () => _resetAlignment(true));
 
   // ---- Apply to document ----
   _wireButton("btnApply", _onApplyToDocument);
@@ -1065,7 +1050,6 @@ document.addEventListener("DOMContentLoaded", () => {
     transformsByLayer = {};
     transformsNeedReload = false;
     _syncTransformControls(IDENTITY);
-    pairIsolated      = false;
     edgeCache.clear();
     uiModule.setLoadedInfo(0);
     updatePairLabel();
@@ -1092,6 +1076,20 @@ function _wireButton(id, handler) {
 
 // Use integer Spectrum ranges to preserve decimal scale and rotation steps.
 const sliderUnits = { scaleX: 200, scaleY: 200, rotate: 10 };
+
+function _resetAlignment(allPairs) {
+  if (applyingTransforms) return;
+  const pair = pairs[currentPairIndex];
+  if (!pair) { setStatus("No pair loaded."); return; }
+
+  _clearPreview();
+  if (allPairs) transformsByLayer = {};
+  else delete transformsByLayer[pair.top.id];
+
+  _syncTransformControls(IDENTITY);
+  setStatus(allPairs ? "Reset all pair transforms." : "Reset current pair transform.");
+  renderCurrentPair();
+}
 
 function _wireSlider(id, handler) {
   const slider = document.getElementById(id);
@@ -1237,61 +1235,4 @@ async function _onApplyToDocument() {
   } finally {
     applyingTransforms = false;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Show Only This Pair (toggle layer visibility)
-// ---------------------------------------------------------------------------
-
-async function _togglePairIsolation() {
-  if (pairs.length === 0) { setStatus("Load layers first."); return; }
-
-  const pair = pairs[currentPairIndex];
-  const btn  = document.getElementById("btnToggleTwoVisible");
-
-  try {
-    if (!pairIsolated) {
-      // Hide every loaded layer except the current pair's two.
-      await ps.core.executeAsModal(async () => {
-        const doc = app.activeDocument;
-        for (const layerInfo of loadedLayers) {
-          const isPairLayer =
-            layerInfo.id === pair.bottom.id || layerInfo.id === pair.top.id;
-          const psLayer = applyModule.findLayerById(doc.layers, layerInfo.id);
-          if (psLayer) psLayer.visible = isPairLayer;
-        }
-      }, { commandName: "Show Only This Pair" });
-
-      pairIsolated = true;
-      if (btn) btn.textContent = "Show All Layers";
-      setStatus(`Showing only: "${pair.bottom.name}" + "${pair.top.name}"`);
-    } else {
-      // Restore all loaded layers to visible.
-      await ps.core.executeAsModal(async () => {
-        const doc = app.activeDocument;
-        for (const layerInfo of loadedLayers) {
-          const psLayer = applyModule.findLayerById(doc.layers, layerInfo.id);
-          if (psLayer) psLayer.visible = true;
-        }
-      }, { commandName: "Restore Layer Visibility" });
-
-      pairIsolated = false;
-      if (btn) btn.textContent = "Show Only This Pair";
-      setStatus(`Showing all ${loadedLayers.length} loaded layers.`);
-    }
-  } catch (err) {
-    console.error("[MAIN] _togglePairIsolation error:", err);
-    setStatus("Visibility toggle failed — see console.");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Legacy debug helper — kept for occasional direct console use.
-// ---------------------------------------------------------------------------
-function showLayerNames() {
-  const allLayers = app.activeDocument.layers;
-  const names     = allLayers.map(l => l.name).sort();
-  const el        = document.getElementById("layers");
-  if (!el) { console.warn("[UI] Missing #layers"); return; }
-  el.innerHTML    = `<ul>${names.map(n => `<li>${n}</li>`).join("")}</ul>`;
 }
