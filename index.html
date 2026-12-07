@@ -111,6 +111,7 @@
               <span class="sliderGutter" aria-hidden="true"></span>
               <sp-slider id="scaleX" min="100" max="400" step="1" value="200"
                 aria-label="Scale X" size="l" show-value="false" disabled></sp-slider>
+              <span id="scaleXVal" class="sliderVal scaleRotationVal">1.00</span>
               <div class="sliderGutter scaleLinkGutter">
                 <sp-action-button id="btnScaleLink" class="iconAction" aria-label="Link scale axes" aria-pressed="true"
                   title="Unlink X and Y scaling" quiet>
@@ -122,7 +123,6 @@
                 </sp-action-button>
               </div>
             </div>
-            <span id="scaleXVal" class="sliderVal">1.00</span>
           </div>
 
           <div class="row transformRow">
@@ -131,9 +131,9 @@
               <span class="sliderGutter" aria-hidden="true"></span>
               <sp-slider id="scaleY" min="100" max="400" step="1" value="200"
                 aria-label="Scale Y" size="l" show-value="false" disabled></sp-slider>
+              <span id="scaleYVal" class="sliderVal scaleRotationVal">1.00</span>
               <span class="sliderGutter" aria-hidden="true"></span>
             </div>
-            <span id="scaleYVal" class="sliderVal">1.00</span>
           </div>
 
           <div class="row transformRow">
@@ -142,9 +142,9 @@
               <span class="sliderGutter" aria-hidden="true"></span>
               <sp-slider id="rotate" min="-150" max="150" step="1" value="0"
                 aria-label="Rotation in tenths of a degree" size="l" show-value="false" disabled></sp-slider>
+              <span id="rotateVal" class="sliderVal scaleRotationVal">0.0°</span>
               <span class="sliderGutter" aria-hidden="true"></span>
             </div>
-            <span id="rotateVal" class="sliderVal">0.0°</span>
           </div>
           <div class="row transformActions">
             <sp-action-button id="btnResetPair" quiet>Reset Pair</sp-action-button>
