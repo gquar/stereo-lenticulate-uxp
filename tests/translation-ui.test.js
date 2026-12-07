@@ -143,13 +143,11 @@ test("Reset All clears both pairs while keeping the current pair selected", () =
   assert.equal(Number(vertical.value), 0);
   assert.equal(Number(rotation.value), 0);
 
-  elements.get("btnPrevPair").dispatchEvent(new Event("click"));
-  assert.equal(Number(horizontal.value), 0);
-
-  // A nudge after reset belongs to this pair and stays here on navigation.
+  // A nudge immediately after reset must still belong to the second pair.
   elements.get("btnRight").dispatchEvent(new Event("click"));
-  elements.get("btnNextPair").dispatchEvent(new Event("click"));
-  assert.equal(Number(horizontal.value), 0);
+  assert.equal(Number(horizontal.value), 2);
   elements.get("btnPrevPair").dispatchEvent(new Event("click"));
+  assert.equal(Number(horizontal.value), 0);
+  elements.get("btnNextPair").dispatchEvent(new Event("click"));
   assert.equal(Number(horizontal.value), 2);
 });
