@@ -1,17 +1,42 @@
 # Stereo Lenticulate
 
-Adobe Photoshop UXP plugin for stereo alignment and lenticular image workflows.
+Stereo Lenticulate is an Adobe Photoshop UXP panel for **manually aligning stereo image layers**. Compare adjacent frames in a color-coded edge preview, adjust translation, scale, and rotation, then apply the accumulated alignment to the Photoshop document.
 
-## Status
+The current workflow is **Stereo Align**. Lenticular interlacing and output-layer generation are planned.
 
-In progress. Current development is focused on project cleanup, a stable Stereo Align workflow, and a future Lenticulate workflow that generates an interlaced output layer in the current Photoshop document.
+![Two synthetic stereo previews. The left image shows offset blue and red building outlines. The right image shows the aligned outlines in charcoal.](docs/alignment-preview.png)
 
-## Getting Started
+*Output from the plugin’s frame renderer on a synthetic pair. Left shows the initial offset. Right shows the same pair after applying the known translation in the preview. Blue marks the reference, red marks the moving layer, and charcoal marks overlapping edges.*
 
-Make sure Photoshop is running, then add this plugin folder to UXP Developer Tool.
+## Try it in Photoshop
 
-Load the plugin from UXP Developer Tool and open the panel in Photoshop.
+You need Adobe Photoshop and the [UXP Developer Tool](https://developer.adobe.com/photoshop/uxp/guides/devtool/). The [manifest](manifest.json) requires Photoshop 27.2.0 or later. The recorded host checks are on macOS. The panel loads directly from source without a build or package install.
 
-## Engineering notes
+1. Open Photoshop and enable Developer Mode using [Adobe’s Photoshop walkthrough](https://developer.adobe.com/photoshop/uxp/2022/guides/devtool/udt-walkthrough/).
+2. In UXP Developer Tool, choose **Add Plugin**, select this checkout’s `manifest.json`, and click **Load**.
+3. In Photoshop, open **Plugins → Stereo Lenticulate → Stereo Lenticulate**.
+4. Open a document with at least two visible image layers. Start with a copy of the document, deselect any active pixel selection, and hide unrelated visible artwork.
+5. In **Source Layers**, select the frames and click **Load Frames**. For each pair, align the red edges to the blue reference. Use the offset sliders or hold the arrow buttons to nudge. Use the link icon to switch between uniform and independent scale controls.
+6. Click **Apply to Document** to transform the layers. The bottom reference stays fixed. Reload frames before applying another alignment.
 
-- [Node test scope and Photoshop visual retest checklist](tests/README.md)
+If UXP Developer Tool already has an entry for the same plugin from a different checkout, switch that entry to the intended manifest before reloading. [Adobe’s plugin management instructions](https://developer.adobe.com/uxp/guides/how-to/udt-deep-dive/plugin-management)
+
+## How alignment works
+
+- **Build a shared edge grid.** Photoshop's Imaging API samples the composite while the plugin toggles and restores the selected layers’ visibility. The plugin places trimmed samples back into document coordinates, then caches thresholded Sobel masks on a grid capped at 512 pixels on its long side. [Pixel placement](src/features/document-pixels.js) · [Edge detection](src/features/edges.js)
+- **Render during interaction.** Inverse nearest-neighbor sampling maps the moving mask through the current transform. The presenter keeps the last complete frame visible while the next loads and retains only the latest pending update. [Frame rendering](src/preview/draw.js) · [Frame presentation](src/preview/image-presenter.js)
+- **Carry the geometry through Apply.** Each pair scales about the preview center, rotates, then translates. Positive angles turn clockwise. The plugin composes pair transforms back to the bottom reference and converts them into Photoshop document pixels. For scale or rotation, it maps four corners and submits one transform per affected layer, retaining the geometry when unequal scales and rotations interact. [Transform math](src/transform.js) · [Photoshop Apply](src/apply.js)
+
+The preview emphasizes edge overlap. Fine details can disappear when the edge grid is downsampled, and visible artwork outside the loaded set can affect the sampled composite.
+
+## Verification
+
+Run the JavaScript suite from the repository root with Node.js. The recorded run used Node.js 24.
+
+```sh
+npm test
+```
+
+The suite covers mask geometry, transform composition, slider state, and frame scheduling. The Photoshop 2027 host check used a synthetic three-layer document. The two moving layers applied successfully, the bottom reference stayed fixed, and the resulting bounds were within one pixel of the independently calculated bounds. Use the [test and Photoshop retest guide](tests/README.md) to check interactive presentation and Apply on your host.
+
+See [LICENSE](LICENSE) for the repository license.
