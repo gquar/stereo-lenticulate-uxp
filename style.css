@@ -309,6 +309,21 @@ body {
   border-radius: 4px;
 }
 
+.scaleLinkGutter {
+  position: relative;
+  align-self: stretch;
+}
+
+/* Center the shared control across the 2px gap below the Scale X row. */
+.scaleLinkGutter .iconAction {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  height: 32px;
+  margin-top: -15px;
+  z-index: 1;
+}
+
 #btnScaleLink[aria-pressed="true"] {
   background-color: #3b4c63;
 }

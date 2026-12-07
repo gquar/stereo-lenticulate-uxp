@@ -111,7 +111,16 @@
               <span class="sliderGutter" aria-hidden="true"></span>
               <sp-slider id="scaleX" min="100" max="400" step="1" value="200"
                 aria-label="Scale X" size="l" show-value="false" disabled></sp-slider>
-              <span class="sliderGutter" aria-hidden="true"></span>
+              <div class="sliderGutter scaleLinkGutter">
+                <sp-action-button id="btnScaleLink" class="iconAction" aria-label="Link scale axes" aria-pressed="true"
+                  title="Unlink X and Y scaling" quiet>
+                  <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16">
+                    <path d="m7.1 5.65 1.8-1.8a2.3 2.3 0 0 1 3.25 3.25l-1.8 1.8m-1.45 1.45-1.8 1.8a2.3 2.3 0 0 1-3.25-3.25l1.8-1.8"
+                      fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                    <path id="scaleLinkBridge" d="m6.4 9.6 3.2-3.2" fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                  </svg></div>
+                </sp-action-button>
+              </div>
             </div>
             <span id="scaleXVal" class="sliderVal">1.00</span>
           </div>
@@ -119,14 +128,7 @@
           <div class="row transformRow">
             <span class="fieldLabel">Scale Y</span>
             <div class="sliderRow">
-              <sp-action-button id="btnScaleLink" class="iconAction" aria-label="Link scale axes" aria-pressed="true"
-                title="Unlink X and Y scaling" quiet>
-                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16">
-                  <path d="m7.1 5.65 1.8-1.8a2.3 2.3 0 0 1 3.25 3.25l-1.8 1.8m-1.45 1.45-1.8 1.8a2.3 2.3 0 0 1-3.25-3.25l1.8-1.8"
-                    fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
-                  <path id="scaleLinkBridge" d="m6.4 9.6 3.2-3.2" fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
-                </svg></div>
-              </sp-action-button>
+              <span class="sliderGutter" aria-hidden="true"></span>
               <sp-slider id="scaleY" min="100" max="400" step="1" value="200"
                 aria-label="Scale Y" size="l" show-value="false" disabled></sp-slider>
               <span class="sliderGutter" aria-hidden="true"></span>
