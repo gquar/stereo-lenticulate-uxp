@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Modified from the Adobe UXP Developer Tools Photoshop starter template. -->
 <html>
 <head>
   <meta charset="utf-8" />
@@ -8,81 +9,186 @@
 
 <body>
   <div id="app">
-    <div id="content">
-      <sp-heading size="M">Stereo Layer Align</sp-heading>
 
-      <!-- LAYER SELECTION -->
-      <section class="card" id="layerSelectionCard">
-        <sp-heading size="S">Layers</sp-heading>
-
-        <!-- Scrollable checklist populated by main.js on load -->
-        <div id="layerChecklist" class="layerChecklist">
-          <p class="layerListEmpty">Loading…</p>
-        </div>
-
-        <div class="row">
-          <sp-button id="btnLoadLayers" variant="cta">Load Selected Layers</sp-button>
-          <sp-button id="btnRefreshLayers" variant="secondary">Refresh List</sp-button>
-        </div>
-
-        <!-- "Refresh List" clears the loaded state and re-reads the active document. -->
-        <sp-body id="loadedInfo">No layers loaded.</sp-body>
-      </section>
-
-      <!-- STATUS / PAIR NAV -->
-      <section class="card">
+    <!-- HEADER -->
+    <header id="appHeader">
+      <sp-heading size="XS" id="appTitle">Stereo Lenticulate</sp-heading>
+      <span id="docInfo">No document loaded.</span>
+      <span id="statusIndicator">
+        <span id="statusDot"></span>
         <sp-body id="statusText">No document loaded.</sp-body>
+      </span>
+    </header>
 
-        <div class="row">
-          <sp-button id="btnPrevPair" variant="secondary">Prev Pair</sp-button>
-          <sp-button id="btnNextPair" variant="secondary">Next Pair</sp-button>
-        </div>
+    <!-- MAIN: preview left, controls right -->
+    <div id="main">
 
-        <sp-body id="pairLabel">Pair: —</sp-body>
-      </section>
-
-      <!-- PREVIEW -->
-      <section class="card" id="previewCard">
-        <div class="row rowBetween">
-          <sp-heading size="S">Feature Preview</sp-heading>
-          <sp-body id="canvasDims">—</sp-body>
-        </div>
-
-        <canvas id="previewCanvas" width="300" height="200"></canvas>
-
-        <div class="row">
-          <sp-button id="btnToggleTwoVisible" variant="secondary">Show Only This Pair</sp-button>
+      <!-- PREVIEW PANE -->
+      <section id="previewPane">
+        <div id="previewStack">
+          <canvas id="referenceCanvas" width="300" height="200" aria-hidden="true"></canvas>
+          <canvas id="previewCanvas" width="300" height="200" aria-hidden="true"></canvas>
+          <img id="previewImageA" alt="" />
+          <img id="previewImageB" alt="" />
         </div>
       </section>
 
-      <!-- TRANSFORMS -->
-      <section class="card">
-        <sp-heading size="S">Transform (Top Layer Only)</sp-heading>
+      <!-- CONTROL COLUMN -->
+      <div id="controls">
 
-        <sp-body>Translate (nudges)</sp-body>
-        <div class="grid">
-          <sp-button id="btnUp" variant="secondary">↑</sp-button>
-          <sp-button id="btnDown" variant="secondary">↓</sp-button>
-          <sp-button id="btnLeft" variant="secondary">←</sp-button>
-          <sp-button id="btnRight" variant="secondary">→</sp-button>
-        </div>
+        <!-- SOURCE LAYERS -->
+        <section class="section" id="sourceLayersSection">
+          <h3 class="sectionLabel">Source Layers</h3>
 
-        <div class="row">
-          <sp-body>Scale X</sp-body>
-          <sp-button id="btnScaleLink" variant="secondary">&#128279; Linked</sp-button>
-        </div>
-        <sp-slider id="scaleX" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
+          <div id="layerChecklist" class="layerChecklist">
+            <p class="layerListEmpty">Loading&hellip;</p>
+          </div>
 
-        <sp-body>Scale Y</sp-body>
-        <sp-slider id="scaleY" min="0.5" max="2.0" step="0.005" value="1.0"></sp-slider>
-      </section>
+          <div class="row">
+            <sp-action-button id="btnRefreshLayers" quiet>Refresh</sp-action-button>
+            <sp-button id="btnLoadLayers" variant="cta" size="s">Load Frames</sp-button>
+          </div>
+          <span class="hint" id="loadedInfo">No layers loaded.</span>
+        </section>
+
+        <!-- PAIR NAVIGATION -->
+        <section class="section" id="pairSection">
+          <h3 class="sectionLabel">Pair</h3>
+          <div class="row rowBetween">
+            <sp-action-button id="btnPrevPair" class="iconAction" aria-label="Previous pair" title="Previous pair" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M9 4 5 8l4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
+            <span id="pairLabel">Pair: &mdash;</span>
+            <sp-action-button id="btnNextPair" class="iconAction" aria-label="Next pair" title="Next pair" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m7 4 4 4-4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
+          </div>
+        </section>
+
+        <!-- TRANSFORM -->
+        <section class="section" id="transformSection">
+          <h3 class="sectionLabel">Transform</h3>
+
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset X</span>
+            <div class="sliderRow">
+              <sp-action-button id="btnLeft" class="iconAction" aria-label="Nudge left" title="Nudge left" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M9 4 5 8l4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
+              <sp-slider id="translateX" min="-128" max="128" step="1" value="0"
+                aria-label="Horizontal offset in preview pixels" size="l" show-value="false" disabled></sp-slider>
+              <sp-action-button id="btnRight" class="iconAction" aria-label="Nudge right" title="Nudge right" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m7 4 4 4-4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
+            </div>
+            <span id="translateXVal" class="sliderVal">0</span>
+          </div>
+
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset Y</span>
+            <div class="sliderRow">
+              <sp-action-button id="btnUp" class="iconAction" aria-label="Nudge up" title="Nudge up" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m4 9 4-4 4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
+              <sp-slider id="translateY" min="-128" max="128" step="1" value="0"
+                aria-label="Vertical offset in preview pixels" size="l" show-value="false" disabled></sp-slider>
+              <sp-action-button id="btnDown" class="iconAction" aria-label="Nudge down" title="Nudge down" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m4 7 4 4 4-4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
+            </div>
+            <span id="translateYVal" class="sliderVal">0</span>
+          </div>
+
+          <div class="row transformRow">
+            <span class="fieldLabel">Scale X</span>
+            <div class="sliderRow">
+              <span class="sliderGutter" aria-hidden="true"></span>
+              <sp-slider id="scaleX" min="100" max="400" step="1" value="200"
+                aria-label="Scale X" size="l" show-value="false" disabled></sp-slider>
+              <span id="scaleXVal" class="sliderVal scaleRotationVal">1.00</span>
+              <div class="sliderGutter scaleLinkGutter">
+                <sp-action-button id="btnScaleLink" class="iconAction" aria-label="Link scale axes" aria-pressed="true"
+                  title="Unlink X and Y scaling" quiet>
+                  <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16">
+                    <path d="m7.1 5.65 1.8-1.8a2.3 2.3 0 0 1 3.25 3.25l-1.8 1.8m-1.45 1.45-1.8 1.8a2.3 2.3 0 0 1-3.25-3.25l1.8-1.8"
+                      fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                    <path id="scaleLinkBridge" d="m6.4 9.6 3.2-3.2" fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                  </svg></div>
+                </sp-action-button>
+              </div>
+            </div>
+          </div>
+
+          <div class="row transformRow">
+            <span class="fieldLabel">Scale Y</span>
+            <div class="sliderRow">
+              <span class="sliderGutter" aria-hidden="true"></span>
+              <sp-slider id="scaleY" min="100" max="400" step="1" value="200"
+                aria-label="Scale Y" size="l" show-value="false" disabled></sp-slider>
+              <span id="scaleYVal" class="sliderVal scaleRotationVal">1.00</span>
+              <span class="sliderGutter" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div class="row transformRow">
+            <span class="fieldLabel">Rotation</span>
+            <div class="sliderRow">
+              <span class="sliderGutter" aria-hidden="true"></span>
+              <sp-slider id="rotate" min="-150" max="150" step="1" value="0"
+                aria-label="Rotation in tenths of a degree" size="l" show-value="false" disabled></sp-slider>
+              <span id="rotateVal" class="sliderVal scaleRotationVal">0.0°</span>
+              <span class="sliderGutter" aria-hidden="true"></span>
+            </div>
+          </div>
+          <div class="row transformActions">
+            <sp-action-button id="btnResetPair" quiet>Reset Pair</sp-action-button>
+          </div>
+        </section>
+
+        <!-- LENTICULATE (placeholder — collapsed dropdown, controls disabled,
+             no functionality yet). Collapsed-div pattern instead of
+             <details>/<summary>: UXP does not support those elements. -->
+        <section class="section lenticulate-section" id="lenticulateSection">
+          <div class="lentSummary">
+            <h3 class="sectionLabel">Lenticulate <span class="soon">(soon)</span></h3>
+            <span class="lentChevron">&#9656;</span>
+          </div>
+
+          <div class="lenticulate-body collapsed">
+            <div class="param-row">
+              <span class="fieldLabel">DPI</span>
+              <input id="lentDpi" type="number" class="numField" value="300" disabled />
+            </div>
+            <div class="param-row">
+              <span class="fieldLabel">LPI</span>
+              <input id="lentLpi" type="number" class="numField" value="75" disabled />
+            </div>
+            <div class="param-row">
+              <span class="fieldLabel">Phase</span>
+              <input id="lentPhase" type="number" class="numField" value="0" disabled />
+            </div>
+            <sp-button id="btnGenerate" variant="cta" size="s" disabled>Generate Layer</sp-button>
+          </div>
+        </section>
+
+      </div>
     </div>
 
-    <!-- APPLY (should stay visible) -->
-    <footer class="row" id="applyBar">
-      <sp-button id="btnResetPair" variant="secondary">Reset Pair</sp-button>
-      <sp-button id="btnApply" variant="cta">Apply to Document</sp-button>
+    <!-- FOOTER / ACTION BAR -->
+    <footer id="appFooter">
+      <span id="canvasDims">Preview: &mdash;</span>
+      <div class="row">
+        <sp-action-button id="btnResetAll" quiet>Reset All</sp-action-button>
+        <sp-button id="btnApply" variant="cta" size="s">Apply to Document</sp-button>
+      </div>
     </footer>
+
   </div>
 </body>
 </html>

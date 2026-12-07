@@ -1,100 +1,55 @@
-// src/apply.js
-// Applies accumulated pairwise transforms to the Photoshop document layers.
-// All moves are wrapped in a single executeAsModal call → one history state.
-//
-// Cumulative transform for layer i (0-based, bottom-to-top):
-//   Layer 0 (bottom reference): identity — not touched.
-//   Layer i: composition of pair 0 through pair i-1.
-//     Translation: cumTx += pair[p].tx  (additive, approximation valid for small shifts)
-//     Scale:       cumSx *= pair[p].sx  (multiplicative)
-//
-// Coordinate conversion (edge-map pixels → document pixels):
-//   txDoc = cumTx * (docW / edgeMapW)
-//   tyDoc = cumTy * (docH / edgeMapH)
-
 "use strict";
 
-const ps  = require("photoshop");
-const app = ps.app;
+const ps = require("photoshop");
+const { layerTransforms, transformPoint } = require("./transform.js");
 
-/**
- * Apply cumulative transforms to the document.
- *
- * @param {Array}  loadedLayers      - [{id, name}] in bottom-to-top order
- * @param {Array}  pairs             - [{bottom, top}] consecutive pairs
- * @param {Object} transformsByLayer - { [layerId]: {tx, ty, sx, sy} } (edge-map units)
- * @param {number} edgeMapW          - edge-map width  (pixels)
- * @param {number} edgeMapH          - edge-map height (pixels)
- * @param {number} docW              - document width  (pixels)
- * @param {number} docH              - document height (pixels)
- * @returns {Promise<{applied: number, skipped: number}>}
- */
-async function applyToDocument(
-  loadedLayers, pairs, transformsByLayer,
-  edgeMapW, edgeMapH, docW, docH
-) {
-  if (loadedLayers.length < 2 || pairs.length === 0) {
-    return { applied: 0, skipped: 0 };
-  }
-
-  const scaleX = docW / edgeMapW;
-  const scaleY = docH / edgeMapH;
-
-  // Compute the cumulative document-pixel transform for each layer.
-  const ops = loadedLayers.map((layer, i) => {
-    let cumTx = 0, cumTy = 0, cumSx = 1, cumSy = 1;
-    for (let p = 0; p < i; p++) {
-      const t = transformsByLayer[pairs[p].top.id] || { tx: 0, ty: 0, sx: 1, sy: 1 };
-      cumTx += t.tx;
-      cumTy += t.ty;
-      cumSx *= t.sx;
-      cumSy *= t.sy;
-    }
-    return {
-      id:    layer.id,
-      name:  layer.name,
-      txDoc: cumTx * scaleX,
-      tyDoc: cumTy * scaleY,
-      sx:    cumSx,
-      sy:    cumSy,
-    };
-  });
-
-  let applied = 0, skipped = 0;
+async function applyToDocument(documentId, pairs, transformsByLayer, mapWidth, mapHeight, docWidth, docHeight) {
+  const operations = layerTransforms(pairs, transformsByLayer, mapWidth, mapHeight, docWidth, docHeight);
+  let applied = 0;
+  let skipped = 1; // The bottom reference stays fixed.
+  let failed = 0;
+  let blocked = null;
 
   await ps.core.executeAsModal(async () => {
-    for (const op of ops) {
-      const isIdentity = (
-        Math.abs(op.txDoc) < 0.5 &&
-        Math.abs(op.tyDoc) < 0.5 &&
-        Math.abs(op.sx - 1) < 0.0001 &&
-        Math.abs(op.sy - 1) < 0.0001
-      );
-      if (isIdentity) { skipped++; continue; }
+    const doc = ps.app.activeDocument;
+    if (doc?.id !== documentId || doc.width !== docWidth || doc.height !== docHeight) {
+      blocked = "The loaded document or its dimensions changed. Reload layers first.";
+      return;
+    }
+    if (doc.selection.bounds) {
+      blocked = "Deselect the active pixel selection before applying.";
+      return;
+    }
 
-      const hasScale = (Math.abs(op.sx - 1) > 0.0001 || Math.abs(op.sy - 1) > 0.0001);
-
-      console.log(
-        `[APPLY] "${op.name}" (id=${op.id}): ` +
-        `tx=${op.txDoc.toFixed(1)}px ty=${op.tyDoc.toFixed(1)}px ` +
-        `sx=${op.sx.toFixed(4)} sy=${op.sy.toFixed(4)}`
-      );
+    for (const { layer, matrix } of operations) {
+      const { a, b, c, d, x, y } = matrix;
+      const epsilon = 1e-10;
+      const onlyTranslation = Math.abs(a - 1) < epsilon && Math.abs(d - 1) < epsilon &&
+        Math.abs(b) < epsilon && Math.abs(c) < epsilon;
+      if (onlyTranslation && Math.abs(x) < 0.5 && Math.abs(y) < 0.5) {
+        skipped++;
+        continue;
+      }
 
       try {
-        if (hasScale) {
-          await _transformLayer(op.id, op.txDoc, op.tyDoc, op.sx, op.sy);
-        } else {
-          await _moveLayer(op.id, op.txDoc, op.tyDoc);
-        }
+        const targetLayer = findLayerById(doc.layers, layer.id);
+        if (!targetLayer) throw new Error("Layer is no longer in the loaded document.");
+
+        const command = onlyTranslation
+          ? moveDescriptor(x, y)
+          : transformDescriptor(targetLayer.boundsNoEffects, matrix);
+        const results = await ps.action.batchPlay([selectDescriptor(layer.id), command], {});
+        const error = results.find(result => result?._obj === "error");
+        if (error) throw new Error(error.message || "Photoshop rejected the transform.");
         applied++;
-      } catch (err) {
-        console.error(`[APPLY] Failed for "${op.name}" (id=${op.id}):`, err);
-        // Continue with remaining layers rather than aborting.
+      } catch (error) {
+        failed++;
+        console.error(`[APPLY] Failed for "${layer.name}" (id=${layer.id}):`, error);
       }
     }
   }, { commandName: "Stereo Layer Align — Apply Transforms" });
 
-  return { applied, skipped };
+  return { applied, skipped, failed, blocked };
 }
 
 /**
@@ -116,48 +71,34 @@ function findLayerById(layerSet, id) {
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// batchPlay helpers
-// ---------------------------------------------------------------------------
+const currentLayer = [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }];
 
-/** Translate a layer by (txDoc, tyDoc) document pixels. */
-async function _moveLayer(layerId, txDoc, tyDoc) {
-  await ps.action.batchPlay([
-    _selectDescriptor(layerId),
-    {
-      _obj: "move",
-      _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
-      to: {
-        _obj: "offset",
-        horizontal: { _unit: "pixelsUnit", _value: txDoc },
-        vertical:   { _unit: "pixelsUnit", _value: tyDoc },
-      },
-    },
-  ], { synchronousExecution: false });
+function pixels(value) { return { _unit: "pixelsUnit", _value: value }; }
+
+function moveDescriptor(x, y) {
+  return {
+    _obj: "move",
+    _target: currentLayer,
+    to: { _obj: "offset", horizontal: pixels(x), vertical: pixels(y) },
+  };
 }
 
-/** Scale and translate a layer (free-transform centred on the layer's bounding box). */
-async function _transformLayer(layerId, txDoc, tyDoc, sx, sy) {
-  await ps.action.batchPlay([
-    _selectDescriptor(layerId),
-    {
-      _obj: "transform",
-      _target: [{ _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
-      freeTransformCenterState: { _enum: "quadCenterState", _value: "QCSAverage" },
-      offset: {
-        _obj: "offset",
-        horizontal: { _unit: "pixelsUnit", _value: txDoc },
-        vertical:   { _unit: "pixelsUnit", _value: tyDoc },
-      },
-      width:  { _unit: "percentUnit", _value: sx * 100 },
-      height: { _unit: "percentUnit", _value: sy * 100 },
-      interfaceIconFrameDimmed: false,
-    },
-  ], { synchronousExecution: false });
+function transformDescriptor({ left, top, right, bottom }, matrix) {
+  if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) {
+    throw new Error("Layer has no usable pixel bounds.");
+  }
+  // Send four corners so Photoshop resamples once even if composition included
+  // shear. The document-space corners incorporate the preview's centre pivot.
+  const corners = [[left, top], [right, top], [right, bottom], [left, bottom]];
+  return {
+    _obj: "transform",
+    rectangle: [left, top, right, bottom].map(pixels),
+    quadrilateral: corners.flatMap(([x, y]) => transformPoint(matrix, x, y)).map(pixels),
+    _options: { dialogOptions: "dontDisplay" },
+  };
 }
 
-/** batchPlay descriptor to select a layer by ID without making it visible. */
-function _selectDescriptor(layerId) {
+function selectDescriptor(layerId) {
   return {
     _obj: "select",
     _target: [{ _ref: "layer", _id: layerId }],

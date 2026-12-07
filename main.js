@@ -1,6 +1,6 @@
+// Modified from the Adobe UXP Developer Tools Photoshop starter template.
 // main.js  — Orchestration only.
 // All domain logic lives in src/ modules.
-console.log("main.js loaded");
 
 "use strict";
 
@@ -11,10 +11,15 @@ const app = ps.app;
 // Feature modules
 const layersModule = require("./src/layers.js");
 const uiModule     = require("./src/ui.js");
+const { wireNudgeButtons } = require("./src/nudge-buttons.js");
 const edgesModule  = require("./src/features/edges.js");
 const edgeCache    = require("./src/features/cache.js");
 const drawModule   = require("./src/preview/draw.js");
+const { createImagePresenter } = require("./src/preview/image-presenter.js");
+const { toImageBlobFrame } = require("./src/preview/image-blob-frame.js");
 const applyModule  = require("./src/apply.js");
+const { IDENTITY } = require("./src/transform.js");
+const { documentPixels } = require("./src/features/document-pixels.js");
 
 // ---------------------------------------------------------------------------
 // Panel lifecycle (entrypoints)
@@ -22,16 +27,21 @@ const applyModule  = require("./src/apply.js");
 
 let domReady = false;
 
-const showAlert = () => { alert("This is an alert message"); };
-
 entrypoints.setup({
-  commands: { showAlert },
   panels: {
     vanilla: {
       show() {
         // If DOM is already ready, react to document switches.
         if (domReady) {
+          _previewVisible = true;
           _checkDocumentChanged();
+          renderCurrentPair();
+        }
+      },
+      hide() {
+        if (domReady) {
+          _previewVisible = false;
+          _disposePreview();
         }
       },
     },
@@ -44,26 +54,26 @@ entrypoints.setup({
 
 // Pair navigation
 let currentPairIndex = 0;
+let cancelNudgeRepeat = () => {};
 
 // Layer / pair data
 let availableLayers  = []; // filtered layers from the checklist's doc
 let loadedLayers     = []; // confirmed set, bottom-to-top stack order
 let pairs            = []; // consecutive { bottom, top } objects
 
-// Per-layer transforms: { [layerId]: { tx, ty, sx, sy } }
-// tx/ty are in edge-map pixel units; sx/sy are scale factors.
+// Pair transforms are stored on their moving layer. Translation is in preview pixels.
 let transformsByLayer = {};
+let applyingTransforms = false;
+let transformsNeedReload = false;
 
 // Scale-link toggle (uniform scaling by default)
 let scaleLinked = true;
-
-// "Show Only This Pair" toggle state
-let pairIsolated = false;
 
 // Document tracking
 let checklistDocId  = null; // doc whose layers are currently shown in the checklist
 let loadedDocId     = null; // doc whose layers were loaded (null = nothing loaded)
 let loadedDocName   = "";   // display name for warnings
+let loadedDocSize   = null;
 
 // ---------------------------------------------------------------------------
 // Status / label helpers  (safe to call before and after DOMContentLoaded)
@@ -73,6 +83,22 @@ function setStatus(msg) {
   const el = document.getElementById("statusText");
   if (el) el.textContent = msg;
   console.log("[STATUS]", msg);
+}
+
+/** Refresh the header's doc name/dimensions readout (inert display only). */
+function _updateDocInfo() {
+  const el = document.getElementById("docInfo");
+  if (!el) return;
+  try {
+    const doc = app.activeDocument;
+    if (!doc) { el.textContent = "No document loaded."; return; }
+    const dims = getActiveDocDimensions();
+    el.textContent = dims
+      ? `${doc.name} · ${dims.width}×${dims.height}`
+      : doc.name;
+  } catch (e) {
+    el.textContent = "No document loaded.";
+  }
 }
 
 function updatePairLabel() {
@@ -86,11 +112,26 @@ function updatePairLabel() {
 }
 
 function getTransform(layerId) {
-  return transformsByLayer[layerId] || { tx: 0, ty: 0, sx: 1, sy: 1 };
+  return transformsByLayer[layerId] || IDENTITY;
 }
 
 function _setTransform(layerId, t) {
+  // Reject invalid transforms outright: a NaN/zero/negative value would make
+  // every edge pixel clip out and blank the preview mid-drag.
+  if (!Number.isFinite(t.tx) || !Number.isFinite(t.ty) ||
+      !Number.isFinite(t.sx) || t.sx <= 0 ||
+      !Number.isFinite(t.sy) || t.sy <= 0 || !Number.isFinite(t.angle)) {
+    console.warn("[TRANSFORM] rejected invalid transform:", JSON.stringify(t));
+    return;
+  }
   transformsByLayer[layerId] = t;
+}
+
+/** True if val is a usable scale factor (finite and > 0). Logs rejections. */
+function _isValidScale(val) {
+  if (Number.isFinite(val) && val > 0) return true;
+  console.warn("[TRANSFORM] rejected invalid scale input:", val);
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -141,6 +182,7 @@ function refreshLayerList() {
 
   availableLayers = layersModule.fetchPermittedLayers();
   uiModule.renderLayerChecklist(availableLayers, containerEl);
+  _updateDocInfo();
 
   if (availableLayers.length > 0) {
     setStatus(
@@ -157,6 +199,7 @@ function refreshLayerList() {
  * Reads checked items, builds pairs, precomputes all edge maps, then renders pair 0.
  */
 async function onLoadSelectedLayers() {
+  if (applyingTransforms) return;
   const containerEl = document.getElementById("layerChecklist");
   const checked = uiModule.getCheckedLayerInfos(containerEl);
 
@@ -164,12 +207,15 @@ async function onLoadSelectedLayers() {
     setStatus("Please check at least 2 layers to create a pair.");
     return;
   }
+  _clearPreview();
 
   // Reverse DOM order (top-to-bottom) → bottom-to-top stack order.
   loadedLayers = checked.slice().reverse();
+  const sessionLayers = loadedLayers;
   pairs        = layersModule.buildPairs(loadedLayers);
   currentPairIndex = 0;
   transformsByLayer = {};
+  transformsNeedReload = false;
   edgeCache.clear();
 
   // Lock the plugin to this document.
@@ -177,12 +223,17 @@ async function onLoadSelectedLayers() {
     const doc = app.activeDocument;
     loadedDocId   = doc ? doc.id   : null;
     loadedDocName = doc ? doc.name : "";
+    loadedDocSize = getActiveDocDimensions();
   } catch (e) {
-    loadedDocId = null; loadedDocName = "";
+    loadedDocId = null;
+    loadedDocName = "";
+    loadedDocSize = null;
   }
 
+  _syncTransformControls(IDENTITY);
   uiModule.setLoadedInfo(loadedLayers.length);
   updatePairLabel();
+  _updateDocInfo();
 
   // Console summary
   console.log("[MAIN] Loaded layers (index 0 = bottommost):");
@@ -196,6 +247,7 @@ async function onLoadSelectedLayers() {
 
   // Precompute all edge maps, then render.
   await _precomputeAllEdges();
+  if (sessionLayers !== loadedLayers || !_previewVisible) return;
   await renderCurrentPair();
 }
 
@@ -302,9 +354,9 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
     throw new Error("ps.imaging is undefined");
   }
 
-  const targetSize = docDims
-    ? _computeTargetSize(docDims.width, docDims.height, 512)
-    : { width: 512, height: 512 };
+  if (!docDims) throw new Error("Cannot determine the document's preview grid.");
+  const targetSize = _computeTargetSize(docDims.width, docDims.height, 512);
+  const canvasBounds = { left: 0, top: 0, right: docDims.width, bottom: docDims.height };
 
   // [REAL] 1. Layer identity
   const layerInfo = loadedLayers.find(l => l.id === layerId) || {};
@@ -328,10 +380,11 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
   let result;
   try {
     result = await imaging.getPixels({
+      sourceBounds:  canvasBounds,
       targetSize:    targetSize,
       colorSpace:    "RGB",
       componentSize: 8,
-      applyAlpha:    false,
+      applyAlpha:    true,
     });
   } catch (err) {
     console.error(`[REAL] getPixels FAILED for layerId=${layerId}:`, err);
@@ -351,17 +404,21 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
   console.log(`[REAL] getPixels OK: layerId=${layerId} returned ${w}×${h}`);
 
   // getData() may return ArrayBuffer or Uint8Array depending on UXP/PS version.
-  const rawBuffer = await imageData.getData();
-  const rawData   = (rawBuffer instanceof Uint8Array) ? rawBuffer : new Uint8Array(rawBuffer);
-  imageData.dispose();
+  let rawData;
+  try {
+    const rawBuffer = await imageData.getData();
+    rawData = (rawBuffer instanceof Uint8Array) ? rawBuffer : new Uint8Array(rawBuffer);
+  } finally {
+    imageData.dispose();
+  }
   console.log(
     `[REAL] rawData length=${rawData.length} ` +
-    `(expected ${w * h * 3} for RGB / ${w * h * 4} for RGBA); imageData disposed=true`
+    `(expected ${w * h * 3} for RGB); imageData disposed=true`
   );
 
   const numChannels = Math.round(rawData.length / (w * h));
-  if (!rawData.length || numChannels < 1) {
-    throw new Error(`getPixels returned empty data: ${w}×${h} bytes=${rawData.length}`);
+  if (!rawData.length || rawData.length !== w * h * 3) {
+    throw new Error(`getPixels returned unexpected pixel data: ${w}×${h} bytes=${rawData.length}`);
   }
 
   // [REAL] 3. Pixel data summary (full-buffer scan — cheap at ≤512×512×4).
@@ -380,24 +437,25 @@ async function _fetchLayerEdges(layerId, docDims, psLayers) {
   console.log(`[REAL] Pixel summary layerId=${layerId}: ${pixelInfo}`);
   console.log(`[REAL] First 16 bytes:`, Array.from(rawData.slice(0, 16)).join(","));
   if (minV === maxV) {
-    console.warn(`[REAL] Pixel buffer is FLAT (all values=${minV}) — edges will be empty.`);
+    console.warn(`[REAL] Sampled pixel values are flat (value=${minV}).`);
   }
   setStatus(`Pixels: ${pixelInfo}`);
 
   // [REAL] 4. Edge computation result
   const TOP_PERCENT = 0.05;
-  const edges  = edgesModule.computeEdges(rawData, w, h, TOP_PERCENT);
-  const edgeCt = edges.filter(v => v).length;
-  const edgePct = (100 * edgeCt / edges.length).toFixed(2);
-  console.log(
-    `[REAL] Edge map layerId=${layerId}: ${w}×${h} len=${edges.length} ` +
-    `edges=${edgeCt} (${edgePct}%) topPercent=${TOP_PERCENT} zero=${edgeCt === 0}`
+  const pixels = documentPixels(
+    rawData, w, h, result.sourceBounds || canvasBounds, result.level || 0, docDims, targetSize
   );
-  return { w, h, edges };
+  const edges = edgesModule.computeEdges(pixels, targetSize.width, targetSize.height, TOP_PERCENT);
+  const edgeCt = edges.filter(Boolean).length;
+  const edgePct = (100 * edgeCt / edges.length).toFixed(2);
+  console.log(`[REAL] Computed ${edgeCt} edge pixels (${edgePct}%).`);
+  return { w: targetSize.width, h: targetSize.height, edges };
 }
 
 /** Compute target size with longest-side = maxLongSide, preserving aspect ratio. */
 function _computeTargetSize(docW, docH, maxLongSide) {
+  maxLongSide = Math.min(maxLongSide, Math.max(docW, docH));
   if (docW >= docH) {
     return {
       width:  maxLongSide,
@@ -416,42 +474,226 @@ function _computeTargetSize(docW, docH, maxLongSide) {
 // ---------------------------------------------------------------------------
 
 /**
- * Synchronous redraw using whatever is already in the cache.
- * No async, no PS API calls.
+ * Set the canvas CSS display size to fit the preview card while preserving
+ * the edge map's aspect ratio. Intrinsic size (canvas.width/height) is set by
+ * the caller and always equals the edge-map dimensions; CSS only scales the
+ * displayed box.
  */
-function _redrawCurrent() {
-  const canvas = document.getElementById("previewCanvas");
-  if (!canvas) return;
+function _updateCanvasDisplaySize(canvas, mapW, mapH, stack) {
+  if (!canvas || !canvas.style || !mapW || !mapH) return;
 
-  if (pairs.length === 0 || !pairs[currentPairIndex]) {
-    drawModule.drawPair(canvas, null, null, null);
-    return;
+  // Fit within #previewPane on BOTH axes (it's a fixed flex cell now, not a
+  // flow container, so height is just as constrained as width).
+  let availW = mapW;
+  let availH = mapH;
+  const parent = stack ? stack.parentElement : canvas.parentElement;
+  if (parent && parent.clientWidth > 0 && parent.clientHeight > 0) {
+    availW = parent.clientWidth - 4;
+    availH = parent.clientHeight - 4;
   }
 
-  const pair         = pairs[currentPairIndex];
-  const bottomEntry  = edgeCache.get(pair.bottom.id);
-  const topEntry     = edgeCache.get(pair.top.id);
-  const topTransform = getTransform(pair.top.id);
-  drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
+  const scale = Math.min(1, availW / mapW, availH / mapH);
+  const displayW = Math.max(1, Math.round(mapW * scale));
+  const displayH = Math.max(1, Math.round(mapH * scale));
+  const sizedElement = stack || canvas;
+  const widthStyle = `${displayW}px`;
+  const heightStyle = `${displayH}px`;
+  if (sizedElement.style.width === widthStyle && sizedElement.style.height === heightStyle) return;
+  sizedElement.style.width = widthStyle;
+  sizedElement.style.height = heightStyle;
+
+  console.log(
+    `[REAL] canvas sizing: intrinsic=${canvas.width}×${canvas.height} ` +
+    `map=${mapW}×${mapH} display=${displayW}×${displayH}px (avail=${availW}×${availH}px)`
+  );
 }
+
+// ---------------------------------------------------------------------------
+// Redraw scheduling — coalesce rapid slider/nudge events into one redraw.
+// ---------------------------------------------------------------------------
+
+let _previewPresenter = null;
+let _previewVisible = true;
+let _previewSessionKey = null;
+let _pairRenderGeneration = 0;
+let _lastPreviewLog = 0;
+let _lastPreviewFrame = null;
+
+const previewErrorStatus = "Preview image failed to load; previous frame retained.";
+
+function _getPreviewPresenter() {
+  if (_previewPresenter) return _previewPresenter;
+  const images = ["previewImageA", "previewImageB"].map(id => document.getElementById(id));
+  if (images.some(image => !image)) throw new Error("Preview image elements are missing.");
+  _previewPresenter = createImagePresenter({
+    images,
+    loadTimeoutMs: 5000,
+    createURL(frame) {
+      if (typeof ImageBlob !== "function" || typeof URL.createObjectURL !== "function") {
+        throw new Error("This Photoshop host does not support the image preview API.");
+      }
+      const blobFrame = toImageBlobFrame(frame);
+      // Photoshop 27.11 accepts Uint8Array here, despite the reference's
+      // ArrayBuffer signature. This exact input was probed in the host.
+      // The macOS 27.11 visual probe rendered correctly with [A,R,G,B] bytes
+      // while the declared ImageBlob format remained RGBA; this is empirical.
+      const blob = new ImageBlob(blobFrame.data, {
+        type: "image/uncompressed", width: blobFrame.width, height: blobFrame.height,
+        colorSpace: "RGB", pixelFormat: "RGBA", components: 4,
+        componentSize: 8, hasAlpha: true, colorProfile: "sRGB IEC61966-2.1",
+      });
+      return URL.createObjectURL(blob);
+    },
+    revokeURL: url => URL.revokeObjectURL(url),
+    requestFrame: callback => typeof requestAnimationFrame === "function"
+      ? requestAnimationFrame(callback) : setTimeout(callback, 16),
+    cancelFrame: handle => typeof cancelAnimationFrame === "function"
+      ? cancelAnimationFrame(handle) : clearTimeout(handle),
+    onFrame(info) {
+      // Load + visibility switch is not a measurement of native presentation.
+      _lastPreviewFrame = info;
+      const status = document.getElementById("statusText");
+      if (status?.textContent === previewErrorStatus &&
+          info.generation === _previewPresenter.getStats().latestGeneration) {
+        setStatus("Preview updated.");
+      }
+      const now = Date.now();
+      if (now - _lastPreviewLog >= 1000 || (info.meta && info.meta.trigger === "release")) {
+        _lastPreviewLog = now;
+        console.log(`[PREVIEW-IMAGE] ${JSON.stringify(info)}`);
+      }
+    },
+    onError(error, info) {
+      console.error("[PREVIEW-IMAGE] frame failed", error, info);
+      if (info.generation === _previewPresenter?.getStats().latestGeneration) {
+        setStatus(previewErrorStatus);
+      }
+    },
+  });
+  return _previewPresenter;
+}
+
+function _clearPreview() {
+  cancelNudgeRepeat();
+  _pairRenderGeneration++;
+  _previewSessionKey = null;
+  _lastPreviewFrame = null;
+  if (_previewPresenter) _previewPresenter.reset();
+}
+
+function _disposePreview() {
+  _clearPreview();
+  if (_previewPresenter) _previewPresenter.dispose();
+  _previewPresenter = null;
+}
+
+// Input state updates immediately. The presenter coalesces work to animation
+// frames and keeps one load in flight plus only the latest pending transform.
+function deferPreviewRedraw() {
+  return schedulePreviewRedraw({ trigger: "input" });
+}
+
+function _finalizePreviewRedraw(source) {
+  return schedulePreviewRedraw({ trigger: source });
+}
+
+function schedulePreviewRedraw(reason) {
+  return _redrawCurrent(reason || { trigger: "unspecified" });
+}
+
+/** Queue a snapshot built entirely from cached edge data. No Photoshop calls. */
+function _redrawCurrent(reason) {
+  if (!_previewVisible) return { status: "panel-hidden" };
+  const pair = pairs[currentPairIndex];
+  if (!pair) {
+    _clearPreview();
+    return { status: "placeholder" };
+  }
+  const bottomEntry = edgeCache.get(pair.bottom.id);
+  const topEntry = edgeCache.get(pair.top.id);
+  if (!bottomEntry || !topEntry) return { status: "edge-cache-miss" };
+
+  try {
+    const presenter = _getPreviewPresenter();
+    const key = `${loadedDocId}:${pair.bottom.id}:${pair.top.id}`;
+    if (key !== _previewSessionKey) {
+      presenter.reset(); // Old-pair loads must not appear in the new session.
+      _previewSessionKey = key;
+    }
+    const transform = { ...getTransform(pair.top.id) };
+    const meta = {
+      ...(reason || {}), pair: currentPairIndex + 1,
+      bottomLayerId: pair.bottom.id, topLayerId: pair.top.id,
+      transform, requestedAt: Date.now(),
+    };
+    const generation = presenter.request(
+      () => drawModule.buildPairFrame(bottomEntry, topEntry, transform, bottomEntry.w, bottomEntry.h),
+      meta
+    );
+    return { status: "image-frame-requested", generation, ...meta };
+  } catch (error) {
+    console.error("[PREVIEW-IMAGE] request failed", error);
+    setStatus(error.message || "Preview request failed — see console.");
+    return { status: "image-request-error", message: error.message };
+  }
+}
+
+// Compact diagnostics intentionally exclude pixel buffers and do not claim
+// that a completed image load has already reached the physical display.
+window.__getPreviewDiagnostics = () => ({
+  queue: _previewPresenter ? _previewPresenter.getStats() : null,
+  lastLoadedFrame: _lastPreviewFrame,
+});
+
+// Run manually from the UXP Developer Tool console after loading a pair.
+window.__benchmarkPreviewRenderers = function (iterations) {
+  const pair = pairs[currentPairIndex];
+  if (!pair) return { status: "no-pair-loaded" };
+  const bottomEntry = edgeCache.get(pair.bottom.id);
+  const topEntry = edgeCache.get(pair.top.id);
+  if (!bottomEntry || !topEntry) return { status: "edge-cache-miss" };
+
+  const canvas = document.createElement("canvas");
+  canvas.width = bottomEntry.w;
+  canvas.height = bottomEntry.h;
+  let result;
+  try {
+    result = drawModule.benchmarkMovingLayer(
+      canvas, bottomEntry, topEntry, getTransform(pair.top.id), iterations || 5
+    );
+  } catch (err) {
+    result = { status: "benchmark-error", message: err.message || String(err) };
+  }
+  console.log(`[PREVIEW-BENCH] ${JSON.stringify(result)}`);
+  return result;
+};
 
 /** Fetch edges (if not cached) then redraw. */
 async function renderCurrentPair() {
+  if (!_previewVisible) return;
+  const renderGeneration = ++_pairRenderGeneration;
   const canvas = document.getElementById("previewCanvas");
-  if (!canvas) return;
+  const referenceCanvas = document.getElementById("referenceCanvas");
+  const previewStack = document.getElementById("previewStack");
+  if (!canvas || !referenceCanvas || !previewStack) return;
 
   if (pairs.length === 0) {
-    drawModule.drawPair(canvas, null, null, null);
+    _clearPreview();
     return;
   }
 
   const pair = pairs[currentPairIndex];
   if (!pair) return;
+  _syncTransformControls(getTransform(pair.top.id));
+  const key = `${loadedDocId}:${pair.bottom.id}:${pair.top.id}`;
+  if (_previewSessionKey !== null && key !== _previewSessionKey) {
+    if (_previewPresenter) _previewPresenter.reset();
+    _previewSessionKey = null;
+  }
 
   // Ensure edges are cached (normally done by _precomputeAllEdges).
   // If a layer was somehow missed, fetch it now inside a modal.
   if (!edgeCache.has(pair.bottom.id) || !edgeCache.has(pair.top.id)) {
-    const docDims = getActiveDocDimensions();
     try {
       await ps.core.executeAsModal(async () => {
         if (!edgeCache.has(pair.bottom.id)) await _ensureEdgeCached(pair.bottom.id);
@@ -463,32 +705,29 @@ async function renderCurrentPair() {
     }
   }
 
+  // Pair navigation/refresh may have happened while fetching missing edges.
+  if (renderGeneration !== _pairRenderGeneration || pair !== pairs[currentPairIndex]) return;
+
   const bottomEntry  = edgeCache.get(pair.bottom.id);
   const topEntry     = edgeCache.get(pair.top.id);
   const topTransform = getTransform(pair.top.id);
 
-  // Set canvas intrinsic size to match the edge map.
-  // Setting canvas.width/height clears the pixel buffer (standard HTML5 behaviour).
-  // CSS max-width:100% handles display scaling; no JS CSS resize is needed.
+  // Keep hidden diagnostic canvases sized; only complete image frames are
+  // displayed. CSS scales the two images through the shared stack.
   const refEntry = bottomEntry || topEntry;
   if (refEntry) {
-    if (canvas.width !== refEntry.w || canvas.height !== refEntry.h) {
-      canvas.width  = refEntry.w;
-      canvas.height = refEntry.h;
-    }
-    // The fake edge diagnostic pins canvas.style to 300×200 px; clear that so
-    // the real preview isn't displayed stretched/cropped.
-    if (canvas.style && (canvas.style.width || canvas.style.height)) {
-      console.log("[REAL] clearing canvas.style size left by fake diagnostic:",
-        canvas.style.width, canvas.style.height);
-      canvas.style.width  = "";
-      canvas.style.height = "";
-    }
+    [referenceCanvas, canvas].forEach(layerCanvas => {
+      if (layerCanvas.width !== refEntry.w || layerCanvas.height !== refEntry.h) {
+        layerCanvas.width = refEntry.w;
+        layerCanvas.height = refEntry.h;
+      }
+    });
+    _updateCanvasDisplaySize(referenceCanvas, refEntry.w, refEntry.h, previewStack);
     const dimsEl = document.getElementById("canvasDims");
     if (dimsEl) dimsEl.textContent = `Preview: ${refEntry.w}×${refEntry.h}`;
   }
 
-  // [REAL] drawPair input diagnostics
+  // [REAL] preview input diagnostics
   const bCt = bottomEntry ? bottomEntry.edges.filter(v => v).length : null;
   const tCt = topEntry    ? topEntry.edges.filter(v => v).length    : null;
   console.log(
@@ -505,13 +744,7 @@ async function renderCurrentPair() {
     setStatus("Real edge map is empty for one or more layers; check console diagnostics.");
   }
 
-  try {
-    drawModule.drawPair(canvas, bottomEntry, topEntry, topTransform);
-    console.log("[REAL] drawPair completed.");
-  } catch (err) {
-    console.error("[REAL] drawPair threw:", err);
-    setStatus("drawPair failed — see console.");
-  }
+  schedulePreviewRedraw({ trigger: "pair-ready" });
 }
 
 // ---------------------------------------------------------------------------
@@ -551,6 +784,121 @@ function _docDimValue(val) {
   return (typeof val === "object" && val !== null && "value" in val) ? val.value : val;
 }
 
+// ---------------------------------------------------------------------------
+// Panel sizing + manual layout debug helper.
+// ---------------------------------------------------------------------------
+
+/**
+ * UXP-safe sizing fallback: CSS percentage/fixed sizing may not resolve #app
+ * to a nonzero size in this host. Explicitly size #app from document.body's
+ * measured rect instead of relying on the CSS cascade alone.
+ */
+function _sizeAppToPanel() {
+  const appEl = document.getElementById("app");
+  if (!appEl) return false;
+  const bodyRect = document.body.getBoundingClientRect();
+  const width  = Math.max(720, Math.round(bodyRect.width  || 0));
+  const height = Math.max(520, Math.round(bodyRect.height || 0));
+  const widthStyle = `${width}px`;
+  const heightStyle = `${height}px`;
+  if (appEl.style.width === widthStyle && appEl.style.height === heightStyle) return false;
+  appEl.style.width = widthStyle;
+  appEl.style.height = heightStyle;
+  return true;
+}
+
+const _LAYOUT_DEBUG_IDS = [
+  "app", "main", "appHeader", "previewPane", "previewCanvas",
+  "controls", "layerChecklist", "appFooter", "statusText", "canvasDims",
+];
+
+function logLayoutBox(id) {
+  const el = document.getElementById(id);
+  if (!el) {
+    console.warn(`[LAYOUT] #${id} missing`);
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  console.log(`[LAYOUT] #${id}`, {
+    x: r.x,
+    y: r.y,
+    width: r.width,
+    height: r.height,
+    display: s.display,
+    visibility: s.visibility,
+    opacity: s.opacity,
+    position: s.position,
+    overflow: s.overflow,
+    color: s.color,
+    backgroundColor: s.backgroundColor,
+    zIndex: s.zIndex,
+    pointerEvents: s.pointerEvents,
+  });
+}
+
+/** Walk #app's parent chain up to <html>, logging tag/id/class + rect + computed size at each level. */
+function _logParentChain() {
+  let el = document.getElementById("app");
+  if (!el) { console.warn("[LAYOUT] #app missing — cannot walk parent chain."); return; }
+
+  console.log("[LAYOUT] ---- #app parent chain ----");
+  el = el.parentElement;
+  let depth = 1;
+  while (el) {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    console.log(`[LAYOUT] parent^${depth}:`, {
+      tag: el.tagName,
+      id: el.id || null,
+      className: el.className || null,
+      width: r.width,
+      height: r.height,
+      display: s.display,
+      cssHeight: s.height,
+    });
+    if (el.tagName === "HTML") break;
+    el = el.parentElement;
+    depth++;
+  }
+}
+
+window.__debugLayout = function () {
+  console.log("[LAYOUT] ---- begin layout dump ----");
+  _LAYOUT_DEBUG_IDS.forEach(logLayoutBox);
+  _logParentChain();
+
+  // Direct children of #app: tag/id/class, text snippet, rect.
+  const appEl = document.getElementById("app");
+  if (appEl) {
+    Array.from(appEl.children).forEach((c, i) => {
+      const r = c.getBoundingClientRect();
+      console.log(`[LAYOUT] #app child[${i}]:`, {
+        tag: c.tagName,
+        id: c.id || null,
+        className: (typeof c.className === "string" && c.className) || null,
+        text: (c.textContent || "").trim().slice(0, 40),
+        x: r.x, y: r.y, width: r.width, height: r.height,
+      });
+    });
+  }
+
+  // Footer action buttons: verify they live under #appFooter.
+  ["btnResetAll", "btnApply"].forEach((id) => {
+    let el = document.getElementById(id);
+    if (!el) { console.warn(`[LAYOUT] #${id} missing`); return; }
+    const chain = [];
+    for (let p = el.parentElement; p && p.tagName !== "HTML"; p = p.parentElement) {
+      chain.push(`${p.tagName}#${p.id || "-"}`);
+    }
+    console.log(`[LAYOUT] #${id} parent chain:`, chain.join(" > "));
+  });
+
+  console.log("[LAYOUT] document.body rect:", document.body.getBoundingClientRect());
+  console.log("[LAYOUT] document.documentElement rect:", document.documentElement.getBoundingClientRect());
+  console.log("[LAYOUT] ---- end layout dump ----");
+};
+
 // Debug-only helper (Phase 3D). Not called during normal startup.
 // Run manually from the UDT console: _runFakeEdgePreviewDiagnostic("manual")
 function _runFakeEdgePreviewDiagnostic(source) {
@@ -574,75 +922,114 @@ function _runFakeEdgePreviewDiagnostic(source) {
 
 document.addEventListener("DOMContentLoaded", () => {
   domReady = true;
-  console.log("DOM ready");
+
+  // Must run before anything else touches layout/preview sizing — CSS alone
+  // does not reliably size #app in this UXP host (see _sizeAppToPanel).
+  _sizeAppToPanel();
+  window.addEventListener("resize", () => {
+    if (!_sizeAppToPanel()) return;
+    const canvas = document.getElementById("previewCanvas");
+    const stack = document.getElementById("previewStack");
+    if (canvas && stack) {
+      _updateCanvasDisplaySize(canvas, canvas.width, canvas.height, stack);
+      schedulePreviewRedraw({ trigger: "panel-resize" });
+    }
+  });
+  window.addEventListener("unload", _disposePreview);
+
   logActiveDocInfo();
 
   // ---- Pair navigation ----
   _wireButton("btnPrevPair", async () => {
+    cancelNudgeRepeat();
     currentPairIndex = Math.max(0, currentPairIndex - 1);
     updatePairLabel();
     await renderCurrentPair();
   });
 
   _wireButton("btnNextPair", async () => {
+    cancelNudgeRepeat();
     const maxIdx = pairs.length > 0 ? pairs.length - 1 : 0;
     currentPairIndex = Math.min(maxIdx, currentPairIndex + 1);
     updatePairLabel();
     await renderCurrentPair();
   });
 
-  _wireButton("btnToggleTwoVisible", _togglePairIsolation);
+  // ---- Lenticulate placeholder: collapse/expand only, no functionality ----
+  // (collapsed-div pattern; UXP does not support <details>/<summary>)
+  const lentSection = document.getElementById("lenticulateSection");
+  if (lentSection) {
+    const summary = lentSection.querySelector(".lentSummary");
+    const body = lentSection.querySelector(".lenticulate-body");
+    const chevron = lentSection.querySelector(".lentChevron");
+    if (summary && body) {
+      summary.addEventListener("click", () => {
+        const collapsed = body.classList.toggle("collapsed");
+        if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
+      });
+    }
+  }
 
   // ---- Nudge buttons ----
   // Step = 2 edge-map pixels (roughly 20–30 doc pixels for a ~5400-wide doc).
   const NUDGE = 2;
-  _wireButton("btnUp",    () => _nudge(0, -NUDGE));
-  _wireButton("btnDown",  () => _nudge(0, +NUDGE));
-  _wireButton("btnLeft",  () => _nudge(-NUDGE, 0));
-  _wireButton("btnRight", () => _nudge(+NUDGE, 0));
+  cancelNudgeRepeat = wireNudgeButtons({
+    document,
+    window,
+    step: NUDGE,
+    nudge: _nudge,
+    canRepeat: () => _previewVisible && !applyingTransforms && Boolean(pairs[currentPairIndex]),
+  });
+
+  _wireSlider("translateX", tx => _translateCurrentPair({ tx }));
+  _wireSlider("translateY", ty => _translateCurrentPair({ ty }));
 
   // ---- Scale sliders ----
   _wireSlider("scaleX", (val) => {
     if (pairs.length === 0) return;
+    if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sx: val };
-    if (scaleLinked) {
-      t.sy = val;
-      _setSlidersTo(val, val);
-    }
+    if (scaleLinked) t.sy = val;
     _setTransform(layerId, t);
-    renderCurrentPair();
+    _setSliderValLabels(t.sx, t.sy);
+    deferPreviewRedraw();
   });
 
   _wireSlider("scaleY", (val) => {
     if (pairs.length === 0) return;
+    if (!_isValidScale(val)) return;
     const layerId = pairs[currentPairIndex].top.id;
     const t = { ...getTransform(layerId), sy: val };
-    if (scaleLinked) {
-      t.sx = val;
-      _setSlidersTo(val, val);
-    }
+    if (scaleLinked) t.sx = val;
     _setTransform(layerId, t);
-    renderCurrentPair();
+    _setSliderValLabels(t.sx, t.sy);
+    deferPreviewRedraw();
+  });
+
+  _wireSlider("rotate", angle => {
+    const pair = pairs[currentPairIndex];
+    if (!pair || !Number.isFinite(angle)) return;
+    _setTransform(pair.top.id, { ...getTransform(pair.top.id), angle });
+    _setRotationLabel(angle);
+    deferPreviewRedraw();
   });
 
   // ---- Scale link toggle ----
   _wireButton("btnScaleLink", () => {
     scaleLinked = !scaleLinked;
     const btn = document.getElementById("btnScaleLink");
-    if (btn) btn.textContent = scaleLinked ? "\uD83D\uDD17 Linked" : "\u26D3 Unlinked";
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(scaleLinked));
+      btn.setAttribute("title", scaleLinked ? "Unlink X and Y scaling" : "Link X and Y scaling");
+    }
+    const bridge = document.getElementById("scaleLinkBridge");
+    if (bridge) bridge.setAttribute("visibility", scaleLinked ? "visible" : "hidden");
     setStatus(`Scale: ${scaleLinked ? "uniform (linked)" : "free (unlinked)"}`);
   });
 
-  // ---- Reset pair ----
-  _wireButton("btnResetPair", () => {
-    if (pairs.length === 0) { setStatus("No pair loaded."); return; }
-    const layerId = pairs[currentPairIndex].top.id;
-    _setTransform(layerId, { tx: 0, ty: 0, sx: 1, sy: 1 });
-    _setSlidersTo(1.0, 1.0);
-    setStatus("Reset current pair transform.");
-    renderCurrentPair();
-  });
+  _wireButton("btnResetPair", () => _resetAlignment(false));
+  _wireButton("btnResetAll", () => _resetAlignment(true));
 
   // ---- Apply to document ----
   _wireButton("btnApply", _onApplyToDocument);
@@ -651,27 +1038,30 @@ document.addEventListener("DOMContentLoaded", () => {
   _wireButton("btnLoadLayers", onLoadSelectedLayers);
 
   _wireButton("btnRefreshLayers", () => {
+    if (applyingTransforms) return;
+    _clearPreview();
     // Clear loaded state and re-read the active document.
     loadedLayers      = [];
     pairs             = [];
     loadedDocId       = null;
     loadedDocName     = "";
+    loadedDocSize     = null;
     currentPairIndex  = 0;
     transformsByLayer = {};
-    pairIsolated      = false;
+    transformsNeedReload = false;
+    _syncTransformControls(IDENTITY);
     edgeCache.clear();
     uiModule.setLoadedInfo(0);
     updatePairLabel();
     refreshLayerList();
-    drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
   });
 
   // ---- Initial render sequence ----
   updatePairLabel();
   refreshLayerList(); // reads active doc, sets final status message
 
-  // Opaque placeholder until real layers are loaded.
-  drawModule.drawPair(document.getElementById("previewCanvas"), null, null, null);
+  // The opaque stack is the placeholder until a complete image loads.
+  _clearPreview();
 });
 
 // ---------------------------------------------------------------------------
@@ -684,25 +1074,114 @@ function _wireButton(id, handler) {
   el.addEventListener("click", handler);
 }
 
-function _wireSlider(id, handler) {
-  const el = document.getElementById(id);
-  if (!el) { console.warn(`[UI] Missing slider #${id}`); return; }
-  el.addEventListener("input", (e) => handler(parseFloat(e.target.value)));
-}
+// Use integer Spectrum ranges to preserve decimal scale and rotation steps.
+const sliderUnits = { scaleX: 200, scaleY: 200, rotate: 10 };
 
-function _nudge(dx, dy) {
-  if (pairs.length === 0) { setStatus("Load layers first."); return; }
-  const layerId = pairs[currentPairIndex].top.id;
-  const t = getTransform(layerId);
-  _setTransform(layerId, { ...t, tx: t.tx + dx, ty: t.ty + dy });
+function _resetAlignment(allPairs) {
+  if (applyingTransforms) return;
+  const pair = pairs[currentPairIndex];
+  if (!pair) { setStatus("No pair loaded."); return; }
+
+  _clearPreview();
+  if (allPairs) transformsByLayer = {};
+  else delete transformsByLayer[pair.top.id];
+
+  _syncTransformControls(IDENTITY);
+  setStatus(allPairs ? "Reset all pair transforms." : "Reset current pair transform.");
   renderCurrentPair();
 }
 
-function _setSlidersTo(sx, sy) {
-  const slX = document.getElementById("scaleX");
-  const slY = document.getElementById("scaleY");
-  if (slX) slX.value = sx;
-  if (slY) slY.value = sy;
+function _wireSlider(id, handler) {
+  const slider = document.getElementById(id);
+  if (!slider) { console.warn(`[UI] Missing slider #${id}`); return; }
+  const units = sliderUnits[id] || 1;
+  let lastInputValue;
+  const update = () => {
+    if (applyingTransforms) return;
+    const raw = Number(slider.value);
+    if (!Number.isFinite(raw)) return;
+    handler(raw / units);
+    lastInputValue = raw;
+  };
+  slider.addEventListener("input", update);
+  slider.addEventListener("change", () => {
+    // Some host interactions commit without a preceding input event.
+    if (Number(slider.value) !== lastInputValue) update();
+    lastInputValue = undefined;
+    _finalizePreviewRedraw("release");
+  });
+}
+
+function _setSliderValue(id, value) {
+  const slider = document.getElementById(id);
+  if (!slider) return;
+  const raw = Math.round(value * (sliderUnits[id] || 1));
+  // Do not write back to a native slider while it owns a live drag.
+  if (Number(slider.value) !== raw) slider.value = raw;
+}
+
+function _translateCurrentPair(offset) {
+  const pair = pairs[currentPairIndex];
+  if (!pair || applyingTransforms) return;
+  const transform = { ...getTransform(pair.top.id), ...offset };
+  _setTransform(pair.top.id, transform);
+  _setOffsetSliders(transform);
+  deferPreviewRedraw();
+}
+
+function _nudge(dx, dy) {
+  const pair = pairs[currentPairIndex];
+  if (!pair) { setStatus("Load layers first."); return; }
+  const { tx, ty } = getTransform(pair.top.id);
+  const xLimit = Number(document.getElementById("translateX").getAttribute("max"));
+  const yLimit = Number(document.getElementById("translateY").getAttribute("max"));
+  _translateCurrentPair({
+    tx: Math.min(xLimit, Math.max(-xLimit, tx + dx)),
+    ty: Math.min(yLimit, Math.max(-yLimit, ty + dy)),
+  });
+}
+
+function _setOffsetSliders({ tx, ty }) {
+  _setSliderValue("translateX", tx);
+  _setSliderValue("translateY", ty);
+  document.getElementById("translateXVal").textContent = String(tx);
+  document.getElementById("translateYVal").textContent = String(ty);
+}
+
+/** Update the inert fixed-width numeric readouts next to each scale slider. */
+function _setSliderValLabels(sx, sy) {
+  const valX = document.getElementById("scaleXVal");
+  const valY = document.getElementById("scaleYVal");
+  _setSliderValue("scaleX", sx);
+  _setSliderValue("scaleY", sy);
+  if (valX) valX.textContent = Number(sx).toFixed(2);
+  if (valY) valY.textContent = Number(sy).toFixed(2);
+}
+
+function _setRotationLabel(angle) {
+  _setSliderValue("rotate", angle);
+  const label = document.getElementById("rotateVal");
+  if (label) label.textContent = `${angle.toFixed(1)}°`;
+}
+
+function _syncTransformControls(transform) {
+  const grid = loadedDocSize && _computeTargetSize(loadedDocSize.width, loadedDocSize.height, 512);
+  for (const [id, dimension] of [["translateX", grid?.width], ["translateY", grid?.height]]) {
+    const input = document.getElementById(id);
+    const limit = dimension ? Math.max(2, Math.ceil(dimension / 2)) : 128;
+    if (Number(input.getAttribute("max")) !== limit) {
+      input.setAttribute("min", String(-limit));
+      input.setAttribute("max", String(limit));
+    }
+  }
+  for (const id of ["translateX", "translateY", "scaleX", "scaleY", "rotate"]) {
+    const slider = document.getElementById(id);
+    if (pairs.length) slider.removeAttribute("disabled");
+    else slider.setAttribute("disabled", "");
+  }
+  _setOffsetSliders(transform);
+  _setSliderValLabels(transform.sx, transform.sy);
+  _setRotationLabel(transform.angle);
 }
 
 // ---------------------------------------------------------------------------
@@ -710,6 +1189,11 @@ function _setSlidersTo(sx, sy) {
 // ---------------------------------------------------------------------------
 
 async function _onApplyToDocument() {
+  if (applyingTransforms) return;
+  if (transformsNeedReload) {
+    setStatus("Reload layers before applying another alignment.");
+    return;
+  }
   if (pairs.length === 0) {
     setStatus("Load layers before applying.");
     return;
@@ -727,82 +1211,32 @@ async function _onApplyToDocument() {
   }
 
   const docDims = getActiveDocDimensions();
-  if (!docDims) {
-    setStatus("Cannot read document dimensions.");
+  if (!docDims || docDims.width !== loadedDocSize?.width || docDims.height !== loadedDocSize?.height) {
+    setStatus("Document dimensions changed or are unavailable. Reload layers first.");
     return;
   }
 
+  applyingTransforms = true;
+  cancelNudgeRepeat();
   setStatus("Applying transforms…");
   try {
-    const { applied, skipped } = await applyModule.applyToDocument(
-      loadedLayers, pairs, transformsByLayer,
-      refEntry.w, refEntry.h,
-      docDims.width, docDims.height
+    const { applied, skipped, failed, blocked } = await applyModule.applyToDocument(
+      loadedDocId, pairs, transformsByLayer, refEntry.w, refEntry.h, docDims.width, docDims.height
     );
+    if (blocked) {
+      setStatus(blocked);
+      return;
+    }
+    transformsNeedReload = applied > 0;
     setStatus(
-      `Applied ${applied} layer transform(s). ` +
-      (skipped > 0 ? `${skipped} skipped (identity).` : "") +
-      " Reload layers to refresh edge maps."
+      `Applied ${applied}. Skipped ${skipped} (reference or identity).` +
+      (failed ? ` Failed ${failed}; see console.` : "") +
+      (transformsNeedReload ? " Reload layers before applying again." : "")
     );
   } catch (err) {
     console.error("[MAIN] applyToDocument error:", err);
-    setStatus("Apply failed — see console for details.");
+    setStatus(err.message || "Apply failed. See console for details.");
+  } finally {
+    applyingTransforms = false;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Show Only This Pair (toggle layer visibility)
-// ---------------------------------------------------------------------------
-
-async function _togglePairIsolation() {
-  if (pairs.length === 0) { setStatus("Load layers first."); return; }
-
-  const pair = pairs[currentPairIndex];
-  const btn  = document.getElementById("btnToggleTwoVisible");
-
-  try {
-    if (!pairIsolated) {
-      // Hide every loaded layer except the current pair's two.
-      await ps.core.executeAsModal(async () => {
-        const doc = app.activeDocument;
-        for (const layerInfo of loadedLayers) {
-          const isPairLayer =
-            layerInfo.id === pair.bottom.id || layerInfo.id === pair.top.id;
-          const psLayer = applyModule.findLayerById(doc.layers, layerInfo.id);
-          if (psLayer) psLayer.visible = isPairLayer;
-        }
-      }, { commandName: "Show Only This Pair" });
-
-      pairIsolated = true;
-      if (btn) btn.textContent = "Show All Layers";
-      setStatus(`Showing only: "${pair.bottom.name}" + "${pair.top.name}"`);
-    } else {
-      // Restore all loaded layers to visible.
-      await ps.core.executeAsModal(async () => {
-        const doc = app.activeDocument;
-        for (const layerInfo of loadedLayers) {
-          const psLayer = applyModule.findLayerById(doc.layers, layerInfo.id);
-          if (psLayer) psLayer.visible = true;
-        }
-      }, { commandName: "Restore Layer Visibility" });
-
-      pairIsolated = false;
-      if (btn) btn.textContent = "Show Only This Pair";
-      setStatus(`Showing all ${loadedLayers.length} loaded layers.`);
-    }
-  } catch (err) {
-    console.error("[MAIN] _togglePairIsolation error:", err);
-    setStatus("Visibility toggle failed — see console.");
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Legacy debug helper — kept for occasional direct console use.
-// ---------------------------------------------------------------------------
-function showLayerNames() {
-  const allLayers = app.activeDocument.layers;
-  const names     = allLayers.map(l => l.name).sort();
-  const el        = document.getElementById("layers");
-  if (!el) { console.warn("[UI] Missing #layers"); return; }
-  el.innerHTML    = `<ul>${names.map(n => `<li>${n}</li>`).join("")}</ul>`;
 }
