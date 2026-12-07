@@ -317,7 +317,7 @@ body {
 /* Center the shared control across the 2px gap below the Scale X row. */
 .scaleLinkGutter .iconAction {
   position: absolute;
-  left: 0;
+  left: 8px;
   top: 100%;
   height: 32px;
   margin-top: -15px;
