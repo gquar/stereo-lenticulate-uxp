@@ -1,6 +1,6 @@
 # Stereo Lenticulate
 
-Stereo Lenticulate is an Adobe Photoshop UXP panel for **manually aligning stereo image layers**. Compare adjacent frames in a color-coded edge preview, adjust translation, scale, and rotation, then apply the accumulated alignment to the Photoshop document.
+Stereo Lenticulate is an Adobe Photoshop UXP panel for **quickly aligning image layer pairs** without manually adjusting layer opacities. Compare adjacent frames in a color-coded edge preview, adjust translation, scale, and rotation, then apply the accumulated alignment to the Photoshop document.
 
 The current workflow is **Stereo Align**. Lenticular interlacing and output-layer generation are planned.
 
