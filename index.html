@@ -44,7 +44,7 @@
           </div>
 
           <div class="row">
-            <sp-button id="btnRefreshLayers" variant="secondary" size="s">Refresh</sp-button>
+            <sp-action-button id="btnRefreshLayers" quiet>Refresh</sp-action-button>
             <sp-button id="btnLoadLayers" variant="cta" size="s">Load Frames</sp-button>
           </div>
           <span class="hint" id="loadedInfo">No layers loaded.</span>
@@ -54,67 +54,98 @@
         <section class="section" id="pairSection">
           <h3 class="sectionLabel">Pair</h3>
           <div class="row rowBetween">
-            <sp-button id="btnPrevPair" variant="secondary" size="s">&#9664;</sp-button>
+            <sp-action-button id="btnPrevPair" class="iconAction" aria-label="Previous pair" title="Previous pair" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M9 4 5 8l4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
             <span id="pairLabel">Pair: &mdash;</span>
-            <sp-button id="btnNextPair" variant="secondary" size="s">&#9654;</sp-button>
+            <sp-action-button id="btnNextPair" class="iconAction" aria-label="Next pair" title="Next pair" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m7 4 4 4-4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
           </div>
-          <sp-button id="btnToggleTwoVisible" variant="secondary" size="s">Show Only This Pair</sp-button>
+          <sp-action-button id="btnToggleTwoVisible" quiet>Show Only This Pair</sp-action-button>
         </section>
 
         <!-- TRANSFORM -->
         <section class="section" id="transformSection">
           <h3 class="sectionLabel">Transform</h3>
 
-          <div class="offsetControl">
-            <div class="row rowBetween">
-              <span class="fieldLabel">Offset X</span>
-              <span id="translateXVal" class="sliderVal">0</span>
-            </div>
-            <div class="row sliderRow">
-              <sp-action-button id="btnLeft" class="nudgeButton" aria-label="Nudge left" quiet>&#8249;</sp-action-button>
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset X</span>
+            <div class="sliderRow">
+              <sp-action-button id="btnLeft" class="iconAction" aria-label="Nudge left" title="Nudge left" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M9 4 5 8l4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
               <sp-slider id="translateX" min="-128" max="128" step="1" value="0"
                 aria-label="Horizontal offset in preview pixels" size="l" show-value="false" disabled></sp-slider>
-              <sp-action-button id="btnRight" class="nudgeButton" aria-label="Nudge right" quiet>&#8250;</sp-action-button>
+              <sp-action-button id="btnRight" class="iconAction" aria-label="Nudge right" title="Nudge right" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m7 4 4 4-4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
             </div>
+            <span id="translateXVal" class="sliderVal">0</span>
           </div>
 
-          <div class="offsetControl">
-            <div class="row rowBetween">
-              <span class="fieldLabel">Offset Y</span>
-              <span id="translateYVal" class="sliderVal">0</span>
-            </div>
-            <div class="row sliderRow">
-              <sp-action-button id="btnUp" class="nudgeButton" aria-label="Nudge up" quiet>&#9652;</sp-action-button>
+          <div class="row transformRow">
+            <span class="fieldLabel">Offset Y</span>
+            <div class="sliderRow">
+              <sp-action-button id="btnUp" class="iconAction" aria-label="Nudge up" title="Nudge up" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m4 9 4-4 4 4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
               <sp-slider id="translateY" min="-128" max="128" step="1" value="0"
                 aria-label="Vertical offset in preview pixels" size="l" show-value="false" disabled></sp-slider>
-              <sp-action-button id="btnDown" class="nudgeButton" aria-label="Nudge down" quiet>&#9662;</sp-action-button>
+              <sp-action-button id="btnDown" class="iconAction" aria-label="Nudge down" title="Nudge down" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m4 7 4 4 4-4"
+                  fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+              </sp-action-button>
             </div>
+            <span id="translateYVal" class="sliderVal">0</span>
           </div>
 
-          <div class="row transformRow sliderRow">
+          <div class="row transformRow">
             <span class="fieldLabel">Scale X</span>
-            <sp-slider id="scaleX" min="100" max="400" step="1" value="200"
-              aria-label="Scale X" size="l" show-value="false" disabled></sp-slider>
+            <div class="sliderRow">
+              <span class="sliderGutter" aria-hidden="true"></span>
+              <sp-slider id="scaleX" min="100" max="400" step="1" value="200"
+                aria-label="Scale X" size="l" show-value="false" disabled></sp-slider>
+              <span class="sliderGutter" aria-hidden="true"></span>
+            </div>
             <span id="scaleXVal" class="sliderVal">1.00</span>
           </div>
 
-          <div class="row transformRow sliderRow">
+          <div class="row transformRow">
             <span class="fieldLabel">Scale Y</span>
-            <sp-slider id="scaleY" min="100" max="400" step="1" value="200"
-              aria-label="Scale Y" size="l" show-value="false" disabled></sp-slider>
+            <div class="sliderRow">
+              <sp-action-button id="btnScaleLink" class="iconAction" aria-label="Link scale axes" aria-pressed="true"
+                title="Unlink X and Y scaling" quiet>
+                <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16">
+                  <path d="m7.1 5.65 1.8-1.8a2.3 2.3 0 0 1 3.25 3.25l-1.8 1.8m-1.45 1.45-1.8 1.8a2.3 2.3 0 0 1-3.25-3.25l1.8-1.8"
+                    fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                  <path id="scaleLinkBridge" d="m6.4 9.6 3.2-3.2" fill="none" stroke="#c8c8c8" stroke-width="1.3" stroke-linecap="round" />
+                </svg></div>
+              </sp-action-button>
+              <sp-slider id="scaleY" min="100" max="400" step="1" value="200"
+                aria-label="Scale Y" size="l" show-value="false" disabled></sp-slider>
+              <span class="sliderGutter" aria-hidden="true"></span>
+            </div>
             <span id="scaleYVal" class="sliderVal">1.00</span>
           </div>
 
-          <div class="row transformRow sliderRow">
+          <div class="row transformRow">
             <span class="fieldLabel">Rotation</span>
-            <sp-slider id="rotate" min="-150" max="150" step="1" value="0"
-              aria-label="Rotation in tenths of a degree" size="l" show-value="false" disabled></sp-slider>
+            <div class="sliderRow">
+              <span class="sliderGutter" aria-hidden="true"></span>
+              <sp-slider id="rotate" min="-150" max="150" step="1" value="0"
+                aria-label="Rotation in tenths of a degree" size="l" show-value="false" disabled></sp-slider>
+              <span class="sliderGutter" aria-hidden="true"></span>
+            </div>
             <span id="rotateVal" class="sliderVal">0.0°</span>
           </div>
-
-          <div class="row">
-            <sp-button id="btnScaleLink" variant="secondary" size="s">&#128279; Linked</sp-button>
-            <sp-button id="btnResetPair" variant="secondary" size="s">Reset Pair</sp-button>
+          <div class="row transformActions">
+            <sp-action-button id="btnResetPair" quiet>Reset Pair</sp-action-button>
           </div>
         </section>
 
@@ -151,8 +182,8 @@
     <footer id="appFooter">
       <span id="canvasDims">Preview: &mdash;</span>
       <div class="row">
-        <sp-button id="btnResetAll" variant="secondary">Reset All</sp-button>
-        <sp-button id="btnApply" variant="cta">Apply to Document</sp-button>
+        <sp-action-button id="btnResetAll" quiet>Reset All</sp-action-button>
+        <sp-button id="btnApply" variant="cta" size="s">Apply to Document</sp-button>
       </div>
     </footer>
 

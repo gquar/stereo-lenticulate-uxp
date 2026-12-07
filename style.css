@@ -99,7 +99,7 @@ body {
 
 /* ---- Main: fluid preview + fixed control column ---------------------- */
 #main {
-  display: flex; /* UXP: no grid — fluid preview + fixed 264px control column */
+  display: flex; /* UXP: no grid — keep the preview fluid */
   flex: 1 1 auto;
   gap: 12px;
   min-height: 0; /* required so flex children can shrink instead of overflowing */
@@ -156,7 +156,7 @@ body {
 
 /* ---- Control column ---------------------------------------------------- */
 #controls {
-  flex: 0 0 264px; /* fixed column (was grid 264px) */
+  flex: 0 0 286px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -274,16 +274,21 @@ body {
   color: #ddd;
 }
 
+.transformRow {
+  gap: 8px;
+  margin-top: 2px;
+}
+
 .transformRow .fieldLabel {
-  width: 46px;
+  flex: 0 0 48px;
 }
 
-.offsetControl + .offsetControl {
-  margin-top: 6px;
-}
-
-.offsetControl .sliderRow {
-  margin-top: 0;
+.sliderRow {
+  display: flex;
+  flex: 1 1 0px;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 
 .sliderRow sp-slider {
@@ -292,8 +297,25 @@ body {
   min-width: 0;
 }
 
-.nudgeButton {
-  flex: 0 0 auto;
+/* The rails align across rows whether the gutter holds a button or is empty. */
+.iconAction,
+.sliderGutter {
+  flex: 0 0 28px;
+  width: 28px;
+}
+
+.iconAction {
+  min-width: 0;
+  border-radius: 4px;
+}
+
+#btnScaleLink[aria-pressed="true"] {
+  background-color: #3b4c63;
+}
+
+.transformActions {
+  justify-content: flex-end;
+  margin-top: 2px;
 }
 
 .sliderVal {

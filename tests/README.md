@@ -11,7 +11,7 @@ These tests exercise only pure JavaScript paths:
 - `preview-presenter.test.js` uses mocked animation frames, images, and object URLs to check coalesced requests, a bounded queue retaining only the latest pending state, double buffering, load failures, reset/dispose behavior, and resource cleanup.
 - `image-blob-frame.test.js` checks the ImageBlob byte adapter's opaque `[A,R,G,B]` conversion, including a multi-row frame backed by a nonzero-offset view.
 - `nudge-buttons.test.js` uses mock events and a fake clock to verify single clicks, press-and-hold repetition, release, and cancellation.
-- `translation-ui.test.js` drives the panel handlers with mock elements to check slider and nudge synchronization, pair navigation, and reset.
+- `translation-ui.test.js` drives the panel handlers with mock elements to check slider and nudge synchronization, the scale link toggle, pair navigation, and reset.
 - `rotation.test.js` checks the preview pivot and rotation direction, three-layer transform composition, and placement of cropped pixels in the document grid.
 
 They do **not** load Photoshop, call UXP APIs, test `imaging.getPixels()`, reproduce slider event timing, inspect pixels actually presented by the UXP canvas, or detect flicker/near-blank presentation. Passing `npm test` is not evidence that the Photoshop preview is visually stable. That still requires a Photoshop/UXP run.

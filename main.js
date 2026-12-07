@@ -1026,7 +1026,12 @@ document.addEventListener("DOMContentLoaded", () => {
   _wireButton("btnScaleLink", () => {
     scaleLinked = !scaleLinked;
     const btn = document.getElementById("btnScaleLink");
-    if (btn) btn.textContent = scaleLinked ? "\uD83D\uDD17 Linked" : "\u26D3 Unlinked";
+    if (btn) {
+      btn.setAttribute("aria-pressed", String(scaleLinked));
+      btn.setAttribute("title", scaleLinked ? "Unlink X and Y scaling" : "Link X and Y scaling");
+    }
+    const bridge = document.getElementById("scaleLinkBridge");
+    if (bridge) bridge.setAttribute("visibility", scaleLinked ? "visible" : "hidden");
     setStatus(`Scale: ${scaleLinked ? "uniform (linked)" : "free (unlinked)"}`);
   });
 

@@ -27,6 +27,17 @@ function loadPanel() {
     elements.set(id, new EventTarget());
   }
 
+  const link = new EventTarget();
+  const linkAttributes = new Map([["aria-pressed", markup.match(/id="btnScaleLink"[^>]*aria-pressed="([^"]+)"/)[1]]]);
+  link.setAttribute = (name, value) => linkAttributes.set(name, value);
+  link.getAttribute = name => linkAttributes.get(name);
+  elements.set("btnScaleLink", link);
+  const bridgeAttributes = new Map();
+  elements.set("scaleLinkBridge", {
+    setAttribute: (name, value) => bridgeAttributes.set(name, value),
+    getAttribute: name => bridgeAttributes.get(name),
+  });
+
   const document = new EventTarget();
   document.getElementById = id => elements.get(id) || null;
   const context = vm.createContext({
@@ -88,4 +99,28 @@ test("translation sliders, nudge buttons and per-pair controls stay in sync", ()
 
   elements.get("btnResetPair").dispatchEvent(new Event("click"));
   for (const slider of [horizontal, vertical, rotation]) assert.equal(Number(slider.value), 0);
+});
+
+
+test("the icon toggle reflects linked scale and switches between independent and linked axes", () => {
+  const elements = loadPanel();
+  const link = elements.get("btnScaleLink");
+  const bridge = elements.get("scaleLinkBridge");
+  const scaleX = elements.get("scaleX");
+  const scaleY = elements.get("scaleY");
+  assert.equal(link.getAttribute("aria-pressed"), "true");
+
+  link.dispatchEvent(new Event("click"));
+  assert.equal(link.getAttribute("aria-pressed"), "false");
+  assert.equal(bridge.getAttribute("visibility"), "hidden");
+  scaleX.value = "210";
+  scaleX.dispatchEvent(new Event("input"));
+  assert.equal(Number(scaleY.value), 200);
+
+  link.dispatchEvent(new Event("click"));
+  assert.equal(link.getAttribute("aria-pressed"), "true");
+  assert.equal(bridge.getAttribute("visibility"), "visible");
+  scaleY.value = "220";
+  scaleY.dispatchEvent(new Event("input"));
+  assert.equal(Number(scaleX.value), 220);
 });
