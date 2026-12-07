@@ -50,10 +50,6 @@ function createImagePresenter(options) {
     }
   }
 
-  function releaseImageSource(index) {
-    try { images[index].src = ""; } catch (_) { /* release is best-effort */ }
-  }
-
   function safeRevoke(url) {
     if (!url) return;
     try {
@@ -163,8 +159,8 @@ function createImagePresenter(options) {
     }
 
     const targetIndex = activeIndex === 0 ? 1 : 0;
-    // A non-active image can only own a URL left from an interrupted request.
-    releaseImageSource(targetIndex);
+    // Replace the hidden buffer's source directly. Assigning an empty source
+    // can queue an error that reaches the next object's handlers.
     clearImageURL(targetIndex);
     const flight = {
       request,
@@ -211,7 +207,6 @@ function createImagePresenter(options) {
         activeIndex = targetIndex;
         if (oldIndex !== null && oldIndex !== targetIndex) {
           setVisible(oldIndex, false);
-          releaseImageSource(oldIndex);
           clearImageURL(oldIndex);
         }
         stats.shown++;
@@ -232,7 +227,6 @@ function createImagePresenter(options) {
         }
       } else {
         clearImageURL(targetIndex);
-        releaseImageSource(targetIndex);
         reportError(error || new Error("Image failed to load"), {
           phase: kind,
           generation: request.generation,
@@ -287,7 +281,6 @@ function createImagePresenter(options) {
     for (let i = 0; i < 2; i++) {
       setVisible(i, false);
       try { images[i].onload = null; images[i].onerror = null; } catch (_) { /* best-effort */ }
-      releaseImageSource(i);
       clearImageURL(i);
     }
     activeIndex = null;

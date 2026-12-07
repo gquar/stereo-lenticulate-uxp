@@ -29,9 +29,10 @@ The preview now swaps loaded image frames live during slider interaction without
 
 ### Translation slider and nudge retest
 
-1. With a pair loaded, drag Offset X and Offset Y. Check that the adjacent value and the preview match, and that the thumb stays in sync when an end button nudges the same axis. Click each arrow once and check that the moving edge map shifts by one step in the expected direction. Focus an arrow and activate it with Space and Enter to check keyboard input.
+1. With a pair loaded, drag Offset X and Offset Y. Check that the adjacent value and the preview match, and that the thumb stays in sync when an end button nudges the same axis. Click each arrow once and check that the moving edge map shifts by one step in the expected direction. Focus an arrow and activate it with Space and Enter to check keyboard input. The offset tracks should have room between the quiet Spectrum buttons on both sides.
 2. Hold an arrow until it repeats, then release over the button. Check that it stops immediately with no extra step and the preview settles at the last offset.
 3. Hold again, move the pointer outside the button, and release. Repeat with panel focus loss or a panel hide. Check that reopening or switching pairs does not resume the repeat.
+4. Drag each of the five sliders in both directions and release. Check that the numeric value and preview settle together. If the previous frame is retained after a load failure, check that the status clears once the latest frame loads.
 
 ### Rotation and Apply retest
 

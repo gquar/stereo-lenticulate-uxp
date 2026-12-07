@@ -524,6 +524,8 @@ let _pairRenderGeneration = 0;
 let _lastPreviewLog = 0;
 let _lastPreviewFrame = null;
 
+const previewErrorStatus = "Preview image failed to load; previous frame retained.";
+
 function _getPreviewPresenter() {
   if (_previewPresenter) return _previewPresenter;
   const images = ["previewImageA", "previewImageB"].map(id => document.getElementById(id));
@@ -555,6 +557,11 @@ function _getPreviewPresenter() {
     onFrame(info) {
       // Load + visibility switch is not a measurement of native presentation.
       _lastPreviewFrame = info;
+      const status = document.getElementById("statusText");
+      if (status?.textContent === previewErrorStatus &&
+          info.generation === _previewPresenter.getStats().latestGeneration) {
+        setStatus("Preview updated.");
+      }
       const now = Date.now();
       if (now - _lastPreviewLog >= 1000 || (info.meta && info.meta.trigger === "release")) {
         _lastPreviewLog = now;
@@ -563,7 +570,9 @@ function _getPreviewPresenter() {
     },
     onError(error, info) {
       console.error("[PREVIEW-IMAGE] frame failed", error, info);
-      setStatus("Preview image failed to load; previous frame retained. See console.");
+      if (info.generation === _previewPresenter?.getStats().latestGeneration) {
+        setStatus(previewErrorStatus);
+      }
     },
   });
   return _previewPresenter;

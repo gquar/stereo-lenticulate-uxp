@@ -18,6 +18,7 @@ function makeHarness(options = {}) {
     Object.defineProperty(image, "src", {
       get() { return this._src; },
       set(value) {
+        if (!value) options.onEmptySource?.(this);
         if (options.srcError && value && options.srcError()) throw new Error("src setter failed");
         this._src = value;
       },
@@ -103,6 +104,23 @@ test("new image stays hidden until complete, then swaps and releases prior URL",
   assert.deepEqual(h.images.map(image => image.style.visibility), ["hidden", "visible"]);
   assert.deepEqual(h.revoked, ["blob:1"]);
   assert.deepEqual(h.frames.map(frame => frame.generation), [1, 2]);
+});
+
+test("a reused hidden buffer does not queue an empty-source error for the next frame", () => {
+  const queued = [];
+  const h = makeHarness({
+    onEmptySource: image => queued.push(() => image.fail(new Error("late empty-source error"))),
+  });
+  for (const i of [1, 2, 3]) {
+    h.presenter.request(build(i));
+    h.flushFrame();
+    for (const sendError of queued.splice(0)) sendError();
+    h.images[(i - 1) % 2].load();
+  }
+  assert.deepEqual(h.frames.map(frame => frame.generation), [1, 2, 3]);
+  assert.equal(h.errors.length, 0);
+  h.presenter.dispose();
+  assert.deepEqual(h.revoked, ["blob:1", "blob:2", "blob:3"]);
 });
 
 test("an in-flight completed frame can show while pending requests collapse to newest", () => {
