@@ -54,6 +54,15 @@ Hold the layer pair, extraction resolution, and panel size fixed. Use a pair wit
 
 Passing the Node suite establishes computed geometry only. Record the Photoshop visual result separately before accepting the scaling change.
 
+### Release candidate check on Photoshop 28.0.0
+
+On macOS, revision `0fc49ae` passed host checks on a disposable 256 × 192 RGB document with two raster layers and one embedded Smart Object. The fixture used off-center 24 × 16 pixel rectangles with an asymmetric interior mark. Each frame was on its own transparent layer, and the Smart Object was the top layer.
+
+- The layer list loaded both pairs. Sampling restored the original visibility of the three fixture layers.
+- Scripted UXP events exercised translation, linked and independent scale, rotation, pair navigation, a single nudge, Reset Pair, and Reset All. Reset All retained the selected pair. Document bounds stayed fixed throughout the preview and reset operations.
+- Apply rejected an active pixel selection and a different document with matching dimensions. It then transformed both moving layers while keeping the bottom layer fixed. The maximum difference from independently calculated layer bounds was 0.813 document pixels. A second Apply required a reload even after Reset All.
+- A separate visible Photoshop dialog using the candidate renderer showed the blue reference and red moving edges after an 8.5° input. This check exercised loaded-frame presentation. Continuous physical dragging, a held nudge gesture, and repeated opening and closing of the installed panel still have the interactive checklist above.
+
 ### Recorded Photoshop 27.11 preview result
 
 On November 6, 2026, a manual check in Photoshop 27.11 on macOS confirmed preview colors and geometry, smooth scale dragging, and large scale jumps after calibrating byte order. Console counters also recorded intermittent image-load errors during rapid updates. The presenter now replaces the hidden buffer’s source directly to avoid delayed errors from assigning an empty image source. Repeat the rapid-update checks on the target host before drawing conclusions about remaining load errors.

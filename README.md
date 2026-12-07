@@ -16,7 +16,7 @@ Stereo artists and photographers can use the panel to correct framing offsets or
 
 ## Try it in Photoshop
 
-You need Adobe Photoshop and the [UXP Developer Tool](https://developer.adobe.com/photoshop/uxp/guides/devtool/). The [manifest](manifest.json) requires Photoshop 27.2.0 or later. The recorded host checks are on macOS. The panel loads directly from source without a build or package install.
+You need Adobe Photoshop and the [UXP Developer Tool](https://developer.adobe.com/photoshop/uxp/guides/devtool/). The [manifest](manifest.json) requires Photoshop 27.2.0 or later. The current release-candidate checks ran in Photoshop 28.0.0 on macOS. The panel loads directly from source without a build or package install.
 
 1. Open Photoshop and enable Developer Mode using [Adobe’s Photoshop walkthrough](https://developer.adobe.com/photoshop/uxp/2022/guides/devtool/udt-walkthrough/).
 2. In UXP Developer Tool, choose **Add Plugin**, select this checkout’s `manifest.json`, and click **Load**.
@@ -43,7 +43,7 @@ Run the JavaScript suite from the repository root with Node.js. The recorded run
 npm test
 ```
 
-The suite covers mask geometry, transform composition, slider state, and frame scheduling. The Photoshop 2027 host check used a synthetic three-layer document. The two moving layers applied successfully, the bottom reference stayed fixed, and the resulting bounds were within one pixel of the independently calculated bounds. Use the [test and Photoshop retest guide](tests/README.md) to check interactive presentation and Apply on your host.
+The suite covers mask geometry, transform composition, slider state, and frame scheduling. A Photoshop 28.0.0 run on a synthetic three-layer document applied mixed transforms to a raster layer and a Smart Object. The reference stayed fixed, and the resulting bounds were within one pixel of the independently calculated bounds. Use the [test and Photoshop retest guide](tests/README.md) to check interactive presentation and Apply on your host.
 
 ## Attribution
 
