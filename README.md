@@ -6,11 +6,11 @@ Stereo Lenticulate is an Adobe Photoshop UXP panel for preparing stereoscopic an
 - **Lenticulate** crops the frames together, interlaces them into a new document at your sheet's measured pitch, and simulates the print under its lenses.
 - **Pitch Test** makes a printable target for measuring that pitch.
 
-| Lens Preview, seen from the left | Lens Preview, seen from the right |
-| --- | --- |
-| <img src="docs/lens-preview-left.png" width="380" alt="Lens Preview with the tilt slider near the left, showing Frame 4. The green ball overlaps the orange ball."> | <img src="docs/lens-preview-right.png" width="380" alt="Lens Preview with the tilt slider near the right, showing Frame 1. The green ball has moved left and overlaps the blue ball."> |
+| Interlaced | Lens Preview, left of center | Lens Preview, from the right |
+| --- | --- | --- |
+| <img src="docs/interlaced.png" width="270" alt="The Interlaced view, with thin vertical strips of four car artworks mixed together."> | <img src="docs/lens-preview-left.png" width="270" alt="Lens Preview with the tilt slider left of center, showing Frame 3: a blue sports car under slanted Vice City lettering."> | <img src="docs/lens-preview-right.png" width="270" alt="Lens Preview with the tilt slider near the right, showing Frame 1: the car from another angle under straight Vice City lettering."> |
 
-*Four computer-drawn views interlaced at 49.75 lenses per inch. Nearer objects shift further as the simulated print tilts.*
+*Four frames interlaced at 49.71 lenses per inch. Tilting the simulated print fades from one frame to the next.*
 
 | Before alignment | After alignment |
 | --- | --- |
@@ -67,7 +67,7 @@ The preview emphasizes edge overlap. Fine details can disappear when the edge gr
 - **Suggest one crop for every frame.** The largest area of the print's shape that is opaque in all frames is found from full-resolution opacity. [Shared crop](src/lenticulate/crop.js)
 - **Resize first, then interlace.** Each frame is resized with Catmull-Rom sampling, or copied exactly at 100%. The finished stripes are never resampled. [Resizing](src/lenticulate/resample.js) · [Interlacing](src/lenticulate/interlace.js)
 - **Check what Photoshop stored.** The new document is read back and closed if any pixel differs. [Photoshop connection](src/lenticulate/photoshop.js)
-- **Simulate the lenses.** The preview samples the finished image once per lens for each viewing angle. [Lens preview](src/lenticulate/lens.js)
+- **Simulate the lenses.** For each viewing angle, the preview reads the colors under every lens in the finished image, then smooths between lenses. Neighboring frames fade into each other as the angle changes. [Lens preview](src/lenticulate/lens.js)
 
 ### Current limits
 

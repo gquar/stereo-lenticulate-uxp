@@ -2,7 +2,7 @@
 
 const { createControls } = require("../panel-controls.js");
 const { createSession } = require("./session.js");
-const { buildPreview, cropOnPreview, drawCrop } = require("./preview.js");
+const { buildPreview, drawCrop, resizeImage } = require("./preview.js");
 const { moveCrop, resizeCrop } = require("./crop.js");
 const { createLensView } = require("./lens.js");
 
@@ -24,7 +24,7 @@ function createLenticulatePanel(options) {
   const $ = id => document.getElementById(id);
   const text = (id, value) => { $(id).textContent = value; };
   const { show, enable, onPress, choose, wireTip, fitter } = createControls($);
-  const fit = fitter("lentPane", "lentStack", 1.5);
+  const fit = fitter("lentPane", "lentStack", 1.5, size => showImage(size));
 
   let visible = false;
   let working = false;
@@ -379,19 +379,28 @@ function createLenticulatePanel(options) {
   // ---- Preview and crop box -----------------------------------------------------
 
   function drawFrame() {
+    if (!visible || !(view === "frames" ? state.frames[state.index] : result)) return;
+    showImage(fit(view === "frames" ? state.frames[state.index].preview : result.preview));
+  }
+
+  /** Draw at the size on screen. The host's own resizing leaves jagged edges. */
+  function showImage(size) {
     const frame = state.frames[state.index];
-    if (!visible || !(view === "frames" ? frame : result)) return;
-    const preview = view === "lens" ? result.lens : (view === "frames" ? frame : result).preview;
-    fit(preview);
+    if (!size || !visible || !(view === "frames" ? frame : result)) return;
     if (!presenter) {
       presenter = createPresenter(["lentImageA", "lentImageB"], () => (view === "frames" ? state.doc || {} : result).profile);
     }
-    const { crop, doc } = state;
     if (view === "lens") {
+      const { lens } = result;
       const position = tilt;
-      presenter.request(() => preview.draw(position), { tilt: position });
-    } else if (view === "interlaced") presenter.request(() => preview, { interlaced: true });
-    else presenter.request(() => drawCrop(preview, crop, doc), { frame: state.index + 1 });
+      presenter.request(() => lens.draw(position, size), { tilt: position });
+    } else if (view === "interlaced") {
+      const { preview } = result;
+      presenter.request(() => resizeImage(preview, size), { interlaced: true });
+    } else {
+      const { crop, doc } = state;
+      presenter.request(() => resizeImage(drawCrop(frame.preview, crop, doc), size), { frame: state.index + 1 });
+    }
   }
 
   function showView(name) {
@@ -411,8 +420,8 @@ function createLenticulatePanel(options) {
     const seen = result.lens.shares(tilt)
       .map((share, i) => ({ share, label: result.labels[i] }))
       .sort((a, b) => b.share - a.share);
-    if (seen[0].share >= 0.9) return `Frame ${seen[0].label}`;
     const mixed = seen.filter(({ share }) => share >= 0.1).map(({ label }) => label).sort((a, b) => a - b);
+    if (seen[0].share >= 0.9 || mixed.length === 1) return `Frame ${seen[0].label}`;
     return mixed.length > 3 ? "Mixed frames" : `Frames ${mixed.join(" + ")}`;
   }
 

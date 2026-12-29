@@ -83,4 +83,47 @@ function drawCrop(preview, crop, doc) {
   return { width, height, data };
 }
 
-module.exports = { buildPreview, cropOnPreview, drawCrop };
+/**
+ * Weights for resampling a line of `count` samples to `length` pixels: a tent
+ * that interpolates when enlarging and averages when reducing. `place` turns a
+ * pixel edge into sample units.
+ */
+function blend(length, count, place) {
+  return Array.from({ length }, (_, i) => {
+    const centre = place(i + 0.5) - 0.5;
+    const reach = Math.max(1, place(i + 1) - place(i));
+    const parts = new Map();
+    let total = 0;
+    for (let k = Math.ceil(centre - reach); k <= centre + reach; k++) {
+      const weight = 1 - Math.abs(k - centre) / reach;
+      if (weight <= 0) continue;
+      const at = Math.min(count - 1, Math.max(0, k));
+      parts.set(at, (parts.get(at) || 0) + weight);
+      total += weight;
+    }
+    return [...parts].map(([at, weight]) => ({ at, weight: weight / total }));
+  });
+}
+
+/** Resize a small RGB image to the exact size it will be shown at. */
+function resizeImage(image, size) {
+  if (image.width === size.width && image.height === size.height) return image;
+  const across = blend(size.width, image.width, x => x * image.width / size.width);
+  const down = blend(size.height, image.height, y => y * image.height / size.height);
+  const data = new Uint8Array(size.width * size.height * 3);
+  const row = new Float32Array(image.width * 3);
+  for (let y = 0, to = 0; y < size.height; y++) {
+    row.fill(0);
+    for (const { at, weight } of down[y]) {
+      for (let i = 0, j = at * image.width * 3; i < row.length; i++, j++) row[i] += image.data[j] * weight;
+    }
+    for (let x = 0; x < size.width; x++) for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (const { at, weight } of across[x]) sum += row[at * 3 + c] * weight;
+      data[to++] = Math.round(sum);
+    }
+  }
+  return { ...size, data };
+}
+
+module.exports = { buildPreview, cropOnPreview, drawCrop, blend, resizeImage };

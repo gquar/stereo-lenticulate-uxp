@@ -66,7 +66,7 @@ test("prepared layers go from review to an interlaced, previewed and saved docum
   assert.match(ui.$("statusText").textContent, /Save As/);
   assert.equal(ui.$("lentFrameNav").style.display, "none");
   assert.match(ui.$("btnLentPreview").className, /viewSwitchOn/);
-  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height, ui.images.at(-1).colorProfile], [12, 9, "Adobe RGB (1998)"]);
+  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height, ui.images.at(-1).colorProfile], [18, 14, "Adobe RGB (1998)"], "drawn at the size on screen");
   await ui.click("btnLentFrames");
   assert.equal(ui.$("lentFrameNav").style.display, "");
 
@@ -292,6 +292,12 @@ test("the lens preview tilts through the interlaced frames", async () => {
   assert.equal(await tilt(167), "Frame 1");
   assert.match(await tilt(67), /^Frames 2 \+ 3$/);
   assert.equal(ui.images.length, before + 3);
+  for (let value = 0; value <= 200; value++) {
+    ui.$("lentTiltSlider").value = value;
+    ui.$("lentTiltSlider").dispatchEvent(new Event("input"));
+    assert.match(ui.$("lentSeen").textContent, /^(Frame \d|Frames \d \+ \d)$/, `at ${value}`);
+  }
+  await tick(25);
   assert.equal(ui.images.at(-1).colorProfile, "Adobe RGB (1998)");
 
   // Labels follow the layers when the order is reversed.
@@ -327,8 +333,8 @@ test("refreshing for another document drops the last document's result", async (
 
   await ui.click("btnLentInterlace");
   assert.equal(ui.output().layers[0].pixel(0, 0)[1], 1);
-  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height, ui.images.at(-1).colorProfile], [24, 16, "sRGB"]);
+  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height, ui.images.at(-1).colorProfile], [36, 24, "sRGB"]);
   await ui.click("btnLentLens");
-  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height], [24, 16]);
+  assert.deepEqual([ui.images.at(-1).width, ui.images.at(-1).height], [36, 24]);
   assert.notEqual(other, ui.output());
 });

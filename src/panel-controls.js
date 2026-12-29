@@ -55,28 +55,36 @@ function createControls($) {
    * Returns fit(image), which sizes a stack to show the image whole. The host
    * reports an old or zero pane size for a moment after a tab opens, a row
    * appears or the panel is resized, so the size is followed for a second.
+   * fit returns the size, or null if there is none yet. `onSize` gets each
+   * later change.
    */
-  function fitter(paneId, stackId, maxScale) {
+  function fitter(paneId, stackId, maxScale, onSize = () => {}) {
     let timer = null;
+    let size = null;
     return function fit(image) {
       const pane = $(paneId);
       const stack = $(stackId);
       let [width, height, checks] = [0, 0, FIT_CHECKS];
       const apply = () => {
-        if (pane.clientWidth === width && pane.clientHeight === height) return;
+        if (pane.clientWidth === width && pane.clientHeight === height) return false;
         width = pane.clientWidth;
         height = pane.clientHeight;
         const scale = Math.min(maxScale, (width - 4) / image.width, (height - 4) / image.height);
-        if (scale <= 0) return;
-        stack.style.width = `${Math.max(1, Math.round(image.width * scale))}px`;
-        stack.style.height = `${Math.max(1, Math.round(image.height * scale))}px`;
+        if (scale <= 0) return false;
+        size = { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) };
+        stack.style.width = `${size.width}px`;
+        stack.style.height = `${size.height}px`;
+        return true;
       };
       const follow = () => {
-        apply();
+        if (apply() && timer) onSize(size);
         timer = checks-- > 0 ? setTimeout(follow, FIT_CHECK_MS) : null;
       };
       clearTimeout(timer);
+      timer = null;
+      size = null;
       follow();
+      return size;
     };
   }
 
