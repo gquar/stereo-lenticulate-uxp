@@ -1,0 +1,107 @@
+// Runs the pitch test's Photoshop code. Use File > Scripts > Browse.
+// It creates its own documents, closes only those, and logs [PITCH] lines ending
+// in a SUMMARY, also written to pitch-probe.json in the temporary folder.
+"use strict";
+
+const ps = require("photoshop");
+const uxp = require("uxp");
+const { createPhotoshopAdapter } = require("../../src/lenticulate/photoshop.js");
+const { drawTarget } = require("../../src/pitch/target.js");
+const { app, core, imaging, action, constants } = ps;
+
+const adapter = createPhotoshopAdapter(ps);
+const before = new Set(Array.from(app.documents).map(d => d.id));
+const ours = () => Array.from(app.documents).filter(d => !before.has(d.id));
+const isOpen = id => Array.from(app.documents).some(d => d.id === id);
+const find = id => Array.from(app.documents).find(d => d.id === id);
+const modal = task => core.executeAsModal(task, { commandName: "Pitch test probe" });
+const results = [];
+
+function check(name, pass, detail) {
+  results.push({ name, pass: Boolean(pass), detail });
+  console.log(`[PITCH] ${pass ? "PASS" : "FAIL"} ${name}`, JSON.stringify(detail));
+}
+
+/** Read a layer and count pixels that differ from the raster. */
+async function differences(documentID, layerID, raster) {
+  const { width, height } = raster;
+  return modal(async () => {
+    const { imageData } = await imaging.getPixels({ documentID, layerID, sourceBounds: { left: 0, top: 0, right: width, bottom: height }, applyAlpha: false });
+    const data = await imageData.getData({ chunky: true });
+    const n = imageData.components;
+    imageData.dispose();
+    let wrong = data.length === width * height * n ? 0 : -1;
+    for (let i = 0, j = 0; wrong >= 0 && j < raster.data.length; i += n, j += 3) if (data[i] !== raster.data[j]) wrong++;
+    return wrong;
+  });
+}
+
+const settings = { unit: "in", width: "4", height: "6", ppi: "720", bands: "9", center: "50", step: "0.25" };
+const changed = { ...settings, center: "49.71", step: "0.05" };
+
+try {
+  const first = drawTarget(settings);
+  const second = drawTarget(changed);
+  let mark = Date.now();
+  const target = await adapter.putTarget({ raster: first, ppi: "720", target: null });
+  const doc = find(target.documentId);
+  check("a 4 x 6 in target at 720 PPI is created", !target.replaced && doc.width === 2880 && doc.height === 4320 && Math.abs(doc.resolution - 720) < 0.001 &&
+    doc.layers.length === 1 && doc.layers[0].name === "Pitch test" && await differences(doc.id, target.layerId, first) === 0,
+  { ms: Date.now() - mark, ppi: doc.resolution, profile: doc.colorProfileName });
+
+  // Count stripes from the pixels themselves: 50 LPI must give 50 per inch.
+  const band = first.layout.bands[4];
+  let edges = 0;
+  for (let u = 1; u < band.width; u++) {
+    const at = x => first.data[((band.top + 9) * 2880 + band.left + x) * 3];
+    if (at(u) !== at(u - 1)) edges++;
+  }
+  check("the 50.00 band has 50 stripes per inch", Math.abs(edges / 2 / (band.width / 720) - 50) < 0.5, { stripes: edges / 2, inches: band.width / 720 });
+
+  let note;
+  await modal(async () => {
+    note = await doc.createLayer({ name: "Artist note" });
+    const imageData = await imaging.createImageDataFromBuffer(new Uint8Array(20 * 10 * 3).fill(90), { width: 20, height: 10, components: 3, chunky: true, colorSpace: "RGB", colorProfile: doc.colorProfileName });
+    await imaging.putPixels({ documentID: doc.id, layerID: note.id, imageData, targetBounds: { left: 700, top: 900 } });
+    imageData.dispose();
+  });
+  const bounds = () => { const { left, top, right, bottom } = note.bounds; return [left, top, right, bottom].join(); };
+  const noteBefore = bounds();
+  const steps = doc.historyStates.length;
+  const old = doc.activeHistoryState;
+  const count = app.documents.length;
+  mark = Date.now();
+  const updated = await adapter.putTarget({ raster: second, ppi: "720", target });
+  check("an update replaces only the target layer, in one history step",
+    updated.replaced && updated.documentId === target.documentId && app.documents.length === count && bounds() === noteBefore &&
+    doc.layers.length === 2 && doc.historyStates.length === steps + 1 && await differences(doc.id, target.layerId, second) === 0,
+    { ms: Date.now() - mark, steps, now: doc.historyStates.length, step: doc.activeHistoryState.name, noteBefore, noteAfter: bounds() });
+
+  await modal(async () => { doc.activeHistoryState = old; });
+  check("undo brings the old target back", await differences(doc.id, target.layerId, first) === 0, {});
+
+  // The write succeeds but the check after it fails, so the change must be undone.
+  const broken = createPhotoshopAdapter({ app, core, action, constants, imaging: {
+    createImageDataFromBuffer: (...a) => imaging.createImageDataFromBuffer(...a),
+    putPixels: a => imaging.putPixels(a),
+    getPixels: async () => { throw new Error("simulated read failure"); },
+  } });
+  let message = null;
+  try { await broken.putTarget({ raster: second, ppi: "720", target }); } catch (error) { message = error.message; }
+  check("a failed update puts the old target back", message === "simulated read failure" && await differences(doc.id, target.layerId, first) === 0, { message });
+
+  const wider = drawTarget({ ...settings, width: "5" });
+  const other = await adapter.putTarget({ raster: wider, ppi: "720", target });
+  check("another size makes a new document", !other.replaced && other.documentId !== target.documentId && doc.width === 2880, {});
+  await modal(async () => { await doc.closeWithoutSaving(); });
+  check("a closed target is not offered for updating", !adapter.canReplaceTarget(target, { width: 2880, height: 4320, ppi: "720" }), {});
+} catch (error) {
+  check("completed", false, String(error.stack || error));
+}
+
+await modal(async () => { for (const doc of ours()) await doc.closeWithoutSaving(); });
+check("only probe documents were closed", !ours().length && [...before].every(isOpen), { open: app.documents.length });
+const summary = JSON.stringify({ host: uxp.host.version, passed: results.filter(r => r.pass).length, results }, null, 1);
+console.log("[PITCH] SUMMARY", summary);
+const folder = await uxp.storage.localFileSystem.getTemporaryFolder();
+await (await folder.createFile("pitch-probe.json", { overwrite: true })).write(summary);

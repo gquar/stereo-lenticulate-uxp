@@ -4,7 +4,8 @@
 
 "use strict";
 
-const { entrypoints } = require("uxp");
+const uxp = require("uxp");
+const { entrypoints } = uxp;
 const ps  = require("photoshop");
 const app = ps.app;
 
@@ -20,6 +21,9 @@ const { toImageBlobFrame } = require("./src/preview/image-blob-frame.js");
 const applyModule  = require("./src/apply.js");
 const { IDENTITY } = require("./src/transform.js");
 const { documentPixels } = require("./src/features/document-pixels.js");
+const { createPhotoshopAdapter } = require("./src/lenticulate/photoshop.js");
+const { createLenticulatePanel } = require("./src/lenticulate/panel.js");
+const { createPitchPanel } = require("./src/pitch/panel.js");
 
 // ---------------------------------------------------------------------------
 // Panel lifecycle (entrypoints)
@@ -32,17 +36,10 @@ entrypoints.setup({
     vanilla: {
       show() {
         // If DOM is already ready, react to document switches.
-        if (domReady) {
-          _previewVisible = true;
-          _checkDocumentChanged();
-          renderCurrentPair();
-        }
+        if (domReady) _showActiveView();
       },
       hide() {
-        if (domReady) {
-          _previewVisible = false;
-          _disposePreview();
-        }
+        if (domReady) _hideActiveView();
       },
     },
   },
@@ -65,6 +62,9 @@ let pairs            = []; // consecutive { bottom, top } objects
 let transformsByLayer = {};
 let applyingTransforms = false;
 let transformsNeedReload = false;
+// What Apply last wrote, so Lenticulate can tell applied changes from new ones.
+let appliedTransforms = {};
+let applyIncomplete = false;
 
 // Scale-link toggle (uniform scaling by default)
 let scaleLinked = true;
@@ -79,26 +79,34 @@ let loadedDocSize   = null;
 // Status / label helpers  (safe to call before and after DOMContentLoaded)
 // ---------------------------------------------------------------------------
 
+// The header is shared. Each view keeps its own text, so work that finishes in
+// the background cannot overwrite what the visible view is saying.
+let activeView = "align";
+const viewText = { align: {}, lenticulate: {}, pitch: {} };
+
+function _setViewText(view, id, value) {
+  viewText[view][id] = value;
+  if (view !== activeView) return;
+  const el = document.getElementById(id);
+  if (el) el.textContent = value;
+}
+
 function setStatus(msg) {
-  const el = document.getElementById("statusText");
-  if (el) el.textContent = msg;
+  _setViewText("align", "statusText", msg);
   console.log("[STATUS]", msg);
 }
 
 /** Refresh the header's doc name/dimensions readout (inert display only). */
 function _updateDocInfo() {
-  const el = document.getElementById("docInfo");
-  if (!el) return;
+  let info = "No document loaded.";
   try {
     const doc = app.activeDocument;
-    if (!doc) { el.textContent = "No document loaded."; return; }
-    const dims = getActiveDocDimensions();
-    el.textContent = dims
-      ? `${doc.name} · ${dims.width}×${dims.height}`
-      : doc.name;
+    const dims = doc && getActiveDocDimensions();
+    if (doc) info = dims ? `${doc.name} · ${dims.width}×${dims.height}` : doc.name;
   } catch (e) {
-    el.textContent = "No document loaded.";
+    // No active document.
   }
+  _setViewText("align", "docInfo", info);
 }
 
 function updatePairLabel() {
@@ -216,6 +224,8 @@ async function onLoadSelectedLayers() {
   currentPairIndex = 0;
   transformsByLayer = {};
   transformsNeedReload = false;
+  appliedTransforms = {};
+  applyIncomplete = false;
   edgeCache.clear();
 
   // Lock the plugin to this document.
@@ -521,39 +531,45 @@ let _lastPreviewFrame = null;
 
 const previewErrorStatus = "Preview image failed to load; previous frame retained.";
 
+/** Turn a packed RGB frame into an image URL the panel can show. */
+function _createFrameURL(frame, colorProfile) {
+  if (typeof ImageBlob !== "function" || typeof URL.createObjectURL !== "function") {
+    throw new Error("This Photoshop host does not support the image preview API.");
+  }
+  const blobFrame = toImageBlobFrame(frame);
+  // Photoshop 27.11 accepts Uint8Array here, despite the reference's
+  // ArrayBuffer signature. This exact input was probed in the host.
+  // The macOS 27.11 visual probe rendered correctly with [A,R,G,B] bytes
+  // while the declared ImageBlob format remained RGBA; this is empirical.
+  const blob = new ImageBlob(blobFrame.data, {
+    type: "image/uncompressed", width: blobFrame.width, height: blobFrame.height,
+    colorSpace: "RGB", pixelFormat: "RGBA", components: 4,
+    componentSize: 8, hasAlpha: true, colorProfile,
+  });
+  return URL.createObjectURL(blob);
+}
+
+const _presenterHost = {
+  loadTimeoutMs: 5000,
+  revokeURL: url => URL.revokeObjectURL(url),
+  requestFrame: callback => typeof requestAnimationFrame === "function"
+    ? requestAnimationFrame(callback) : setTimeout(callback, 16),
+  cancelFrame: handle => typeof cancelAnimationFrame === "function"
+    ? cancelAnimationFrame(handle) : clearTimeout(handle),
+};
+
 function _getPreviewPresenter() {
   if (_previewPresenter) return _previewPresenter;
   const images = ["previewImageA", "previewImageB"].map(id => document.getElementById(id));
   if (images.some(image => !image)) throw new Error("Preview image elements are missing.");
   _previewPresenter = createImagePresenter({
     images,
-    loadTimeoutMs: 5000,
-    createURL(frame) {
-      if (typeof ImageBlob !== "function" || typeof URL.createObjectURL !== "function") {
-        throw new Error("This Photoshop host does not support the image preview API.");
-      }
-      const blobFrame = toImageBlobFrame(frame);
-      // Photoshop 27.11 accepts Uint8Array here, despite the reference's
-      // ArrayBuffer signature. This exact input was probed in the host.
-      // The macOS 27.11 visual probe rendered correctly with [A,R,G,B] bytes
-      // while the declared ImageBlob format remained RGBA; this is empirical.
-      const blob = new ImageBlob(blobFrame.data, {
-        type: "image/uncompressed", width: blobFrame.width, height: blobFrame.height,
-        colorSpace: "RGB", pixelFormat: "RGBA", components: 4,
-        componentSize: 8, hasAlpha: true, colorProfile: "sRGB IEC61966-2.1",
-      });
-      return URL.createObjectURL(blob);
-    },
-    revokeURL: url => URL.revokeObjectURL(url),
-    requestFrame: callback => typeof requestAnimationFrame === "function"
-      ? requestAnimationFrame(callback) : setTimeout(callback, 16),
-    cancelFrame: handle => typeof cancelAnimationFrame === "function"
-      ? cancelAnimationFrame(handle) : clearTimeout(handle),
+    ..._presenterHost,
+    createURL: frame => _createFrameURL(frame, "sRGB IEC61966-2.1"),
     onFrame(info) {
       // Load + visibility switch is not a measurement of native presentation.
       _lastPreviewFrame = info;
-      const status = document.getElementById("statusText");
-      if (status?.textContent === previewErrorStatus &&
+      if (viewText.align.statusText === previewErrorStatus &&
           info.generation === _previewPresenter.getStats().latestGeneration) {
         setStatus("Preview updated.");
       }
@@ -928,6 +944,7 @@ document.addEventListener("DOMContentLoaded", () => {
   _sizeAppToPanel();
   window.addEventListener("resize", () => {
     if (!_sizeAppToPanel()) return;
+    if (views[activeView].panel) { views[activeView].panel.onResize(); return; }
     const canvas = document.getElementById("previewCanvas");
     const stack = document.getElementById("previewStack");
     if (canvas && stack) {
@@ -935,7 +952,8 @@ document.addEventListener("DOMContentLoaded", () => {
       schedulePreviewRedraw({ trigger: "panel-resize" });
     }
   });
-  window.addEventListener("unload", _disposePreview);
+  window.addEventListener("unload", _hideActiveView);
+  _wireTabs();
 
   logActiveDocInfo();
 
@@ -954,21 +972,6 @@ document.addEventListener("DOMContentLoaded", () => {
     updatePairLabel();
     await renderCurrentPair();
   });
-
-  // ---- Lenticulate placeholder: collapse/expand only, no functionality ----
-  // (collapsed-div pattern; UXP does not support <details>/<summary>)
-  const lentSection = document.getElementById("lenticulateSection");
-  if (lentSection) {
-    const summary = lentSection.querySelector(".lentSummary");
-    const body = lentSection.querySelector(".lenticulate-body");
-    const chevron = lentSection.querySelector(".lentChevron");
-    if (summary && body) {
-      summary.addEventListener("click", () => {
-        const collapsed = body.classList.toggle("collapsed");
-        if (chevron) chevron.textContent = collapsed ? "▸" : "▾";
-      });
-    }
-  }
 
   // ---- Nudge buttons ----
   // Step = 2 edge-map pixels (roughly 20–30 doc pixels for a ~5400-wide doc).
@@ -1049,6 +1052,8 @@ document.addEventListener("DOMContentLoaded", () => {
     currentPairIndex  = 0;
     transformsByLayer = {};
     transformsNeedReload = false;
+    appliedTransforms = {};
+    applyIncomplete = false;
     _syncTransformControls(IDENTITY);
     edgeCache.clear();
     uiModule.setLoadedInfo(0);
@@ -1063,6 +1068,111 @@ document.addEventListener("DOMContentLoaded", () => {
   // The opaque stack is the placeholder until a complete image loads.
   _clearPreview();
 });
+
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+
+// Stereo Align is wired in this file. The other views bring their own panel.
+const views = {
+  align: { tab: "tabAlign", parts: ["main", "appFooter"], panel: null },
+  lenticulate: { tab: "tabLenticulate", parts: ["lentMain", "lentFooter"], panel: null },
+  pitch: { tab: "tabPitch", parts: ["pitchMain", "pitchFooter"], panel: null },
+};
+
+function _showActiveView() {
+  if (views[activeView].panel) { views[activeView].panel.onShow(); return; }
+  _previewVisible = true;
+  _checkDocumentChanged();
+  renderCurrentPair();
+}
+
+function _hideActiveView() {
+  if (views[activeView].panel) { views[activeView].panel.onHide(); return; }
+  _previewVisible = false;
+  _disposePreview(); // Also stops a held nudge.
+}
+
+function _selectView(view) {
+  if (view === activeView) return;
+  _hideActiveView();
+  activeView = view;
+  for (const name of Object.keys(views)) {
+    const { tab, parts } = views[name];
+    const selected = name === view;
+    for (const id of parts) document.getElementById(id).style.display = selected ? "flex" : "none";
+    document.getElementById(tab).setAttribute("aria-selected", String(selected));
+    document.getElementById(`${tab}Wrap`).className = selected ? "tab tabActive" : "tab";
+  }
+  for (const id of ["statusText", "docInfo"]) {
+    document.getElementById(id).textContent = viewText[view][id] || "";
+  }
+  _showActiveView();
+}
+
+/** What Lenticulate needs to know about alignment. It never changes any of it. */
+function _alignState() {
+  const same = (a, b) => ["tx", "ty", "sx", "sy", "angle"].every(key => a[key] === b[key]);
+  const pending = loadedLayers.filter(({ id }) => {
+    const transform = getTransform(id);
+    return !same(transform, IDENTITY) && !same(transform, appliedTransforms[id] || IDENTITY);
+  });
+  return {
+    documentId: loadedDocId, layerIds: loadedLayers.map(layer => layer.id),
+    applying: applyingTransforms, incomplete: applyIncomplete, pending: pending.length > 0,
+    revision: JSON.stringify(pending.map(({ id }) => [id, getTransform(id)])),
+  };
+}
+
+async function _chooseSaveFile(name, extension) {
+  const { localFileSystem } = uxp.storage;
+  const entry = await localFileSystem.getFileForSaving(name, { types: [extension] });
+  return entry && { entry, sessionToken: localFileSystem.createSessionToken(entry) };
+}
+
+/** One small file in the plugin's own data folder. */
+const _pitchStore = {
+  async read() {
+    const folder = await uxp.storage.localFileSystem.getDataFolder();
+    const file = (await folder.getEntries()).find(entry => entry.name === "pitch-test.json");
+    return file ? file.read() : null;
+  },
+  async write(text) {
+    const folder = await uxp.storage.localFileSystem.getDataFolder();
+    await (await folder.createFile("pitch-test.json", { overwrite: true })).write(text);
+  },
+};
+
+function _wireTabs() {
+  if (!document.getElementById("lentMain")) return;
+  const adapter = createPhotoshopAdapter(ps);
+  const shared = view => ({
+    document, window, adapter, chooseFile: _chooseSaveFile,
+    setStatus: message => _setViewText(view, "statusText", message),
+    setDocInfo: info => _setViewText(view, "docInfo", info),
+    createPresenter: (ids, profile) => createImagePresenter({
+      ..._presenterHost,
+      images: ids.map(id => document.getElementById(id)),
+      createURL: frame => _createFrameURL(frame, profile() || "sRGB IEC61966-2.1"),
+      onError(error, info) {
+        console.error(`[${view.toUpperCase()}] preview failed`, error, info);
+        _setViewText(view, "statusText", "Preview image failed to load.");
+      },
+    }),
+  });
+  views.lenticulate.panel = createLenticulatePanel({
+    ...shared("lenticulate"),
+    listLayers: layersModule.fetchPermittedLayers,
+    getAlignState: _alignState,
+    showAlign: () => _selectView("align"),
+  });
+  views.pitch.panel = createPitchPanel({
+    ...shared("pitch"),
+    store: _pitchStore,
+    useLpi: lpi => { if (views.lenticulate.panel.setLpi(lpi)) _selectView("lenticulate"); },
+  });
+  for (const view of Object.keys(views)) _wireButton(views[view].tab, () => _selectView(view));
+}
 
 // ---------------------------------------------------------------------------
 // Internal wiring helpers
@@ -1217,6 +1327,7 @@ async function _onApplyToDocument() {
   }
 
   applyingTransforms = true;
+  const submitted = { ...transformsByLayer };
   cancelNudgeRepeat();
   setStatus("Applying transforms…");
   try {
@@ -1228,6 +1339,8 @@ async function _onApplyToDocument() {
       return;
     }
     transformsNeedReload = applied > 0;
+    appliedTransforms = submitted;
+    applyIncomplete = failed > 0;
     setStatus(
       `Applied ${applied}. Skipped ${skipped} (reference or identity).` +
       (failed ? ` Failed ${failed}; see console.` : "") +
@@ -1235,6 +1348,7 @@ async function _onApplyToDocument() {
     );
   } catch (err) {
     console.error("[MAIN] applyToDocument error:", err);
+    applyIncomplete = true; // Some layers may already have changed.
     setStatus(err.message || "Apply failed. See console for details.");
   } finally {
     applyingTransforms = false;

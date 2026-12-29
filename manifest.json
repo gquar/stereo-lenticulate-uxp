@@ -1,13 +1,16 @@
 {
   "id": "stereo-lenticulate-uxp",
   "name": "Stereo Lenticulate",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "index.html",
   "host": {
     "app": "PS",
     "minVersion": "27.2.0"
   },
   "manifestVersion": 5,
+  "requiredPermissions": {
+    "localFileSystem": "request"
+  },
   "entrypoints": [
     {
       "type": "panel",
