@@ -1,0 +1,244 @@
+
+// Photoshop host probe. Run with File > Scripts > Browse. It creates its own
+// documents, closes only those, and logs [PROBE] lines to the UXP console and
+// ~/Library/Logs/Adobe/Adobe Photoshop <year>/UXPLogs_*.log. Photoshop removes
+// a script's temporary folder afterwards. It never reads or changes a document
+// that was already open.
+"use strict";
+
+const ps = require("photoshop");
+const uxp = require("uxp");
+const { app, core, imaging, action, constants } = ps;
+const lfs = uxp.storage.localFileSystem;
+
+const PROFILE = "Adobe RGB (1998)"; // Not sRGB, so a silent conversion shows up.
+const W = 64, H = 48, PPI = 720;
+const report = { host: uxp.host && uxp.host.version, uxp: uxp.versions, checks: [], notes: {} };
+const created = [];
+
+function check(name, pass, detail) {
+  report.checks.push({ name, pass: Boolean(pass), detail });
+  console.log(`[PROBE] ${pass ? "PASS" : "FAIL"} ${name}`, JSON.stringify(detail));
+}
+
+async function section(name, fn) {
+  try { return await fn(); }
+  catch (error) { check(`${name}: completed`, false, String(error && (error.stack || error.message) || error)); }
+}
+
+// Expected pixels. Every value depends on document x,y, so a shift, a flip,
+// a stride error or a channel swap cannot cancel out.
+const frameA = (x, y) => [x * 3 + 5, y * 5 + 2, 40, 255];
+const B = { left: 10, top: 7, right: 40, bottom: 27 };
+function frameB(x, y) {
+  if (x < B.left || x >= B.right || y < B.top || y >= B.bottom) return [0, 0, 0, 0];
+  if (x >= 20 && x < 24 && y >= 12 && y < 15) return [0, 0, 0, 0];
+  const alpha = x >= 30 && x < 33 && y >= 20 && y < 22 ? 128 : 255;
+  return [220 - x * 2, 30 + y * 4, 200 - x - y, alpha];
+}
+const cover = () => [255, 0, 255, 255];
+const output = (x, y) => [(x * 37 + y) % 256, (y * 11 + 9) % 256, (x + y * 2) % 256, 255];
+
+function raster(fn, left, top, width, height, components) {
+  const data = new Uint8Array(width * height * components);
+  let i = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const p = fn(x + left, y + top);
+    for (let c = 0; c < components; c++) data[i++] = p[c];
+  }
+  return data;
+}
+
+async function put(documentID, layerID, data, width, height, components, left = 0, top = 0) {
+  const imageData = await imaging.createImageDataFromBuffer(data, {
+    width, height, components, chunky: true, colorSpace: "RGB", colorProfile: PROFILE,
+  });
+  try {
+    await imaging.putPixels({ documentID, layerID, imageData, replace: true, targetBounds: { left, top } });
+  } finally { imageData.dispose(); }
+}
+
+async function read(documentID, layerID, width, height) {
+  const request = {
+    documentID, sourceBounds: { left: 0, top: 0, right: width, bottom: height },
+    componentSize: 8, colorSpace: "RGB", applyAlpha: false,
+  };
+  if (layerID != null) request.layerID = layerID;
+  const result = await imaging.getPixels(request);
+  const { imageData } = result;
+  try {
+    const data = await imageData.getData({ chunky: true });
+    const b = result.sourceBounds;
+    return {
+      data, meta: {
+        width: imageData.width, height: imageData.height, components: imageData.components,
+        componentSize: imageData.componentSize, pixelFormat: imageData.pixelFormat,
+        hasAlpha: imageData.hasAlpha, isChunky: imageData.isChunky, colorSpace: imageData.colorSpace,
+        colorProfile: imageData.colorProfile, level: result.level,
+        sourceBounds: b && { left: b.left, top: b.top, right: b.right, bottom: b.bottom },
+        dataType: data.constructor.name, length: data.length, first: Array.from(data.slice(0, 8)),
+      },
+    };
+  } finally { imageData.dispose(); }
+}
+
+// Absent coverage counts as transparent. RGB beneath zero alpha has no meaning.
+function compare({ data, meta }, fn, width, height) {
+  const { left, top, right, bottom } = meta.sourceBounds;
+  const n = meta.components;
+  const sound = meta.length === meta.width * meta.height * n &&
+    right - left === meta.width && bottom - top === meta.height && (meta.level || 0) === 0;
+  let mismatches = 0, partialMismatches = 0, maxDelta = 0, firstBad = null;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    let got = [0, 0, 0, 0];
+    if (x >= left && x < right && y >= top && y < bottom) {
+      const i = ((y - top) * meta.width + x - left) * n;
+      got = [data[i], data[i + 1], data[i + 2], n === 4 ? data[i + 3] : 255];
+    }
+    const want = fn(x, y);
+    let delta = Math.abs(got[3] - want[3]);
+    if (want[3]) for (let c = 0; c < 3; c++) delta = Math.max(delta, Math.abs(got[c] - want[c]));
+    if (delta) {
+      if (want[3] && want[3] < 255) partialMismatches++; else mismatches++;
+      maxDelta = Math.max(maxDelta, delta);
+      if (!firstBad) firstBad = { x, y, got, want };
+    }
+  }
+  return { ok: sound && mismatches === 0, sound, mismatches, partialMismatches, maxDelta, firstBad, meta };
+}
+
+async function newDocument(name, width, height) {
+  const doc = await app.createDocument({
+    name, width, height, resolution: PPI, depth: 8, profile: PROFILE,
+    mode: constants.NewDocumentMode.RGB, fill: constants.DocumentFill.TRANSPARENT,
+  });
+  created.push(doc.id);
+  return doc;
+}
+const openDoc = id => Array.from(app.documents).find(d => d.id === id);
+const facts = doc => ({
+  width: doc.width, height: doc.height, resolution: doc.resolution, mode: String(doc.mode),
+  bits: String(doc.bitsPerChannel), profile: doc.colorProfileName, profileType: String(doc.colorProfileType),
+  pixelAspectRatio: doc.pixelAspectRatio, layers: doc.layers.length,
+});
+const rightFacts = (f, w, h) => f.width === w && f.height === h &&
+  Math.abs(f.resolution - PPI) < 0.001 && f.profile === PROFILE && f.layers === 1;
+
+async function main() {
+  const before = Array.from(app.documents).map(d => d.id);
+  const exact = typeof BigInt === "function";
+  report.notes.bigint = exact && String((BigInt(2 * 5 + 1) * BigInt(2) * BigInt(3)) / BigInt(6) % BigInt(3));
+
+  let source, idA, idB;
+  await section("fixture", async () => {
+    source = await newDocument("Lenticulate probe source", W, H);
+    const a = source.layers[0]; a.name = "Frame A"; idA = a.id;
+    const b = await source.createLayer({ name: "Frame B" }); idB = b.id;
+    const c = await source.createLayer({ name: "Unrelated cover" });
+    await put(source.id, idA, raster(frameA, 0, 0, W, H, 4), W, H, 4);
+    await put(source.id, idB, raster(frameB, B.left, B.top, 30, 20, 4), 30, 20, 4, B.left, B.top);
+    await put(source.id, c.id, raster(cover, 0, 0, W, H, 4), W, H, 4);
+    report.notes.source = facts(source);
+    report.notes.kinds = Array.from(source.layers).map(l => `${l.name}:${l.kind}`);
+  });
+
+  await section("layer reads", async () => {
+    const state = () => JSON.stringify([source.historyStates.length,
+      Array.from(source.layers).map(l => [l.id, l.visible]), Array.from(source.activeLayers).map(l => l.id)]);
+    const initial = state();
+    const a = compare(await read(source.id, idA, W, H), frameA, W, H);
+    check("opaque layer read alone under a cover", a.ok, a);
+    const b = compare(await read(source.id, idB, W, H), frameB, W, H);
+    check("offset layer with hole read alone", b.ok, b);
+    check("partial alpha pixels exact", b.partialMismatches === 0, { count: b.partialMismatches, maxDelta: b.maxDelta });
+    const composite = compare(await read(source.id, null, W, H), cover, W, H);
+    check("composite shows the cover (control)", composite.ok, composite);
+    check("reads leave source state unchanged", state() === initial, { initial, after: state() });
+  });
+
+  let out;
+  await section("output", async () => {
+    out = await newDocument("Lenticulate probe output", W, H);
+    await put(out.id, out.layers[0].id, raster(output, 0, 0, W, H, 3), W, H, 3);
+    const f = facts(out);
+    check("output document facts", rightFacts(f, W, H), f);
+    const layer = compare(await read(out.id, out.layers[0].id, W, H), output, W, H);
+    check("output layer readback", layer.ok, layer);
+    const composite = compare(await read(out.id, null, W, H), output, W, H);
+    check("output composite readback", composite.ok, composite);
+    const inactive = compare(await read(source.id, idA, W, H), frameA, W, H);
+    check("explicit documentID reads an inactive document",
+      app.activeDocument.id === out.id && inactive.ok, { active: app.activeDocument.id, ...inactive });
+  });
+
+  const folder = await lfs.getTemporaryFolder();
+  const saveWithDescriptor = async (entry, as) => {
+    const [result] = await action.batchPlay([{
+      _obj: "save", as, in: { _path: lfs.createSessionToken(entry), _kind: "local" },
+      documentID: out.id, copy: true, lowerCase: true, embedProfiles: true,
+      _options: { dialogOptions: "dontDisplay" },
+    }], {});
+    if (result && result._obj === "error") throw new Error(JSON.stringify(result));
+  };
+  const saves = {
+    psd: entry => out.saveAs.psd(entry, { embedColorProfile: true }, true),
+    // The DOM has no TIFF save, and saveAs.png drops the profile even with
+    // embedColorProfile. embedProfiles belongs beside "as", not inside it.
+    png: entry => saveWithDescriptor(entry, { _obj: "PNGFormat", method: { _enum: "PNGMethod", _value: "quick" } }),
+    tif: entry => saveWithDescriptor(entry, {
+      _obj: "TIFF", byteOrder: { _enum: "platform", _value: "macintosh" }, LZWCompression: false,
+    }),
+  };
+  for (const extension of Object.keys(saves)) {
+    await section(`${extension} save`, async () => {
+      app.activeDocument = out;
+      const entry = await folder.createFile(`lenticulate-probe-output.${extension}`, { overwrite: true });
+      await saves[extension](entry);
+      const known = new Set(Array.from(app.documents).map(d => d.id));
+      const reopened = await app.open(entry);
+      if (!known.has(reopened.id)) created.push(reopened.id);
+      const f = facts(reopened);
+      const pixels = compare(await read(reopened.id, null, W, H), output, W, H);
+      check(`${extension} round trip`, !known.has(reopened.id) && pixels.ok && rightFacts(f, W, H), { facts: f, pixels });
+      if (!known.has(reopened.id)) await reopened.closeWithoutSaving();
+    });
+  }
+
+  // registerAutoCloseDocument acts when the outermost modal scope exits. A script
+  // already runs inside one, so check here that explicit cleanup works, and check
+  // the automatic path from the panel, where our scope is the outermost.
+  await section("failure cleanup", async () => {
+    let id;
+    try {
+      const doc = await newDocument("Lenticulate probe abandoned", 16, 16);
+      id = doc.id;
+      try { throw new Error("deliberate"); }
+      finally { await doc.closeWithoutSaving(); }
+    } catch (error) { if (error.message !== "deliberate") throw error; }
+    check("explicit cleanup closes an incomplete document", id && !openDoc(id), { id });
+  });
+
+  await section("print size", async () => {
+    const w = 2880, h = 4320, ms = {};
+    const doc = await newDocument("Lenticulate probe print size", w, h);
+    let t = Date.now();
+    const lap = name => { const now = Date.now(); ms[name] = now - t; t = now; };
+    const pixels = raster(output, 0, 0, w, h, 4); lap("build");
+    await put(doc.id, doc.layers[0].id, pixels, w, h, 4); lap("write");
+    const back = await read(doc.id, doc.layers[0].id, w, h); lap("read");
+    const result = compare(back, output, w, h); lap("compare");
+    check("2880 x 4320 layer round trip", result.ok, { ms, ...result });
+  });
+
+  await section("close probe documents", async () => {
+    for (const id of created) { const doc = openDoc(id); if (doc) await doc.closeWithoutSaving(); }
+    const after = Array.from(app.documents).map(d => d.id);
+    check("only probe documents were closed", JSON.stringify(after) === JSON.stringify(before), { before, after });
+  });
+  const failed = report.checks.filter(c => !c.pass).map(c => c.name);
+  console.log("[PROBE] SUMMARY", JSON.stringify({
+    host: report.host, passed: report.checks.length - failed.length, failed, notes: report.notes,
+  }));
+}
+
+await core.executeAsModal(main, { commandName: "Lenticulate pixel probe" });

@@ -20,7 +20,20 @@
       </span>
     </header>
 
-    <!-- MAIN: preview left, controls right -->
+    <!-- TABS -->
+    <div id="tabBar" role="tablist">
+      <div id="tabAlignWrap" class="tab tabActive">
+        <sp-action-button id="tabAlign" role="tab" aria-selected="true" quiet>Stereo Align</sp-action-button>
+      </div>
+      <div id="tabLenticulateWrap" class="tab">
+        <sp-action-button id="tabLenticulate" role="tab" aria-selected="false" quiet>Lenticulate</sp-action-button>
+      </div>
+      <div id="tabPitchWrap" class="tab">
+        <sp-action-button id="tabPitch" role="tab" aria-selected="false" quiet>Pitch Test</sp-action-button>
+      </div>
+    </div>
+
+    <!-- STEREO ALIGN: preview left, controls right -->
     <div id="main">
 
       <!-- PREVIEW PANE -->
@@ -151,32 +164,6 @@
           </div>
         </section>
 
-        <!-- LENTICULATE (placeholder — collapsed dropdown, controls disabled,
-             no functionality yet). Collapsed-div pattern instead of
-             <details>/<summary>: UXP does not support those elements. -->
-        <section class="section lenticulate-section" id="lenticulateSection">
-          <div class="lentSummary">
-            <h3 class="sectionLabel">Lenticulate <span class="soon">(soon)</span></h3>
-            <span class="lentChevron">&#9656;</span>
-          </div>
-
-          <div class="lenticulate-body collapsed">
-            <div class="param-row">
-              <span class="fieldLabel">DPI</span>
-              <input id="lentDpi" type="number" class="numField" value="300" disabled />
-            </div>
-            <div class="param-row">
-              <span class="fieldLabel">LPI</span>
-              <input id="lentLpi" type="number" class="numField" value="75" disabled />
-            </div>
-            <div class="param-row">
-              <span class="fieldLabel">Phase</span>
-              <input id="lentPhase" type="number" class="numField" value="0" disabled />
-            </div>
-            <sp-button id="btnGenerate" variant="cta" size="s" disabled>Generate Layer</sp-button>
-          </div>
-        </section>
-
       </div>
     </div>
 
@@ -186,6 +173,234 @@
       <div class="row">
         <sp-action-button id="btnResetAll" quiet>Reset All</sp-action-button>
         <sp-button id="btnApply" variant="cta" size="s">Apply to Document</sp-button>
+      </div>
+    </footer>
+
+    <!-- LENTICULATE: source frames or the interlaced result left, settings right -->
+    <div id="lentMain" class="viewMain" style="display: none">
+      <div id="lentLeft" class="viewLeft">
+        <div id="lentViewBar">
+          <div id="btnLentFrames" class="viewSwitch viewSwitchOn" role="button" tabindex="0">Frames</div>
+          <div id="btnLentPreview" class="viewSwitch" role="button" tabindex="0">Interlaced</div>
+          <div id="btnLentLens" class="viewSwitch" role="button" tabindex="0">Lens Preview</div>
+          <div id="lentFrameNav">
+            <sp-action-button id="btnLentPrev" class="iconAction" aria-label="Previous frame" title="Previous frame" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M9 4 5 8l4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
+            <span id="lentFrameLabel">Frame: &mdash;</span>
+            <sp-action-button id="btnLentNext" class="iconAction" aria-label="Next frame" title="Next frame" quiet>
+              <div slot="icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16"><path d="m7 4 4 4-4 4"
+                fill="none" stroke="#c8c8c8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg></div>
+            </sp-action-button>
+          </div>
+        </div>
+        <section id="lentPane" class="viewPane">
+          <div id="lentStack">
+            <img id="lentImageA" alt="" />
+            <img id="lentImageB" alt="" />
+          </div>
+        </section>
+        <div id="lentTilt" style="display: none">
+          <span class="tiltEnd">Left</span>
+          <sp-slider id="lentTiltSlider" min="0" max="200" step="1" value="100" size="l" show-value="false"
+            aria-label="Where the print is seen from, left to right"></sp-slider>
+          <span class="tiltEnd">Right</span>
+          <span id="lentSeen"></span>
+          <div id="lentViewInfo" class="info" role="note" tabindex="0" aria-label="About the lens preview: This simulates an ideal lens sheet at your measured LPI, with a lens starting at the left edge. It shows wrong frame order and too few pixels per view. A real print can also show ghosting from the printer, the paper or how the sheet is placed.">i</div>
+        </div>
+        <div id="lentViewTip" class="infoTip" style="display: none">This simulates an ideal lens sheet at your measured LPI, with a lens starting at the left edge. It shows wrong frame order and too few pixels per view. A real print can also show ghosting from the printer, the paper or how the sheet is placed.</div>
+        <!-- Over the image, because the host draws text fields on top of everything. -->
+        <div id="lentCropTip" class="infoTip" style="display: none">Drag the box on the image, or one of its corners. Every frame uses the same crop. Reset picks the largest area that fits. Use 100% picks an area with exactly as many pixels as the print, so nothing is resized.</div>
+        <div id="lentLensTip" class="infoTip" style="display: none">Enter the LPI you measured for your sheet. Lenses run vertically. Phase shifts the pattern sideways by a fraction of one lens, so 0.5 is half a lens. Leave it at 0 to start.</div>
+        <div id="lentPrintTip" class="infoTip" style="display: none">You can type a unit, such as 100 mm. Resolution is the image&#39;s pixels per inch, not the printer&#39;s DPI.</div>
+      </div>
+
+      <div id="lentControls" class="viewControls">
+        <div id="lentNotice" style="display: none">
+          <div id="lentNoticeText"></div>
+          <div id="lentNoticeActions" class="row">
+            <sp-action-button id="btnLentReturn">Return to Stereo Align</sp-action-button>
+            <div id="btnLentAccept" class="textButton" role="button" tabindex="0">Use As Is</div>
+          </div>
+        </div>
+
+        <section class="section">
+          <div class="sectionHead">
+            <div class="infoWrap"></div>
+            <div id="btnLentReverse" class="toggle" role="button" aria-pressed="false" tabindex="0">Reverse Order</div>
+          </div>
+          <div id="lentFrames" class="layerChecklist" aria-label="Frames"></div>
+          <div class="row">
+            <sp-action-button id="btnLentRefresh" quiet>Refresh</sp-action-button>
+            <sp-button id="btnLentReview" variant="cta" size="s">Review Frames</sp-button>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">Crop</h3>
+            <div class="infoWrap"><div id="lentCropInfo" class="info" role="note" tabindex="0" aria-label="About the crop: Drag the box on the image, or one of its corners. Every frame uses the same crop. Reset picks the largest area that fits. Use 100% picks an area with exactly as many pixels as the print, so nothing is resized.">i</div></div>
+            <div id="btnLentRestore" class="textButton" role="button" tabindex="0" title="Use the largest area that fits">Reset</div>
+            <div id="btnLentExact" class="textButton" role="button" tabindex="0" title="Trim to the print&#39;s exact pixels so nothing is resized">Use 100%</div>
+          </div>
+        </section>
+
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">Lens</h3>
+            <div class="infoWrap"><div id="lentLensInfo" class="info" role="note" tabindex="0" aria-label="About the lens settings: Enter the LPI you measured for your sheet. Lenses run vertically. Phase shifts the pattern sideways by a fraction of one lens, so 0.5 is half a lens. Leave it at 0 to start.">i</div></div>
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Measured LPI</span>
+            <input id="lentLpi" type="text" class="numField" aria-label="Measured lenses per inch" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Phase</span>
+            <input id="lentPhase" type="text" class="numField" aria-label="Phase as a fraction of one lens" />
+          </div>
+          <div class="readout"><span class="readoutLabel">Sampling</span><span id="lentDensity" class="readoutValue"></span></div>
+        </section>
+
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">Print size</h3>
+            <div class="infoWrap"><div id="lentPrintInfo" class="info" role="note" tabindex="0" aria-label="About the print size: You can type a unit, such as 100 mm. Resolution is the image&#39;s pixels per inch, not the printer&#39;s DPI.">i</div></div>
+            <div class="segmented" role="radiogroup" aria-label="Units">
+              <div id="btnLentIn" class="segment segmentOn" role="radio" aria-checked="true" tabindex="0" aria-label="Inches">in</div>
+              <div id="btnLentMm" class="segment" role="radio" aria-checked="false" tabindex="0" aria-label="Millimetres">mm</div>
+            </div>
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Width</span>
+            <input id="lentWidth" type="text" class="numField" aria-label="Print width" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Height</span>
+            <input id="lentHeight" type="text" class="numField" aria-label="Print height" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Resolution</span>
+            <input id="lentPpi" type="text" class="numField" aria-label="Image resolution in pixels per inch" />
+          </div>
+          <div class="readout"><span class="readoutLabel">Source</span><span id="lentDocument" class="readoutValue"></span></div>
+          <div class="readout"><span class="readoutLabel">Output</span><span id="lentOutput" class="readoutValue"></span></div>
+          <div class="readout"><span class="readoutLabel">Resize</span><span id="lentResize" class="readoutValue"></span></div>
+        </section>
+      </div>
+    </div>
+
+    <footer id="lentFooter" class="viewFooter" style="display: none">
+      <span id="lentSummary" class="viewSummary"></span>
+      <div class="viewActions">
+        <span class="unitLabel">Format</span>
+        <sp-dropdown id="lentFormat" class="formatMenu" aria-label="File format">
+          <sp-menu slot="options">
+            <sp-menu-item selected>PSD</sp-menu-item>
+            <sp-menu-item>TIFF</sp-menu-item>
+            <sp-menu-item>PNG</sp-menu-item>
+          </sp-menu>
+        </sp-dropdown>
+        <sp-button id="btnLentInterlace" variant="cta" size="s">Interlace</sp-button>
+        <sp-button id="btnLentSave" class="saveButton" variant="secondary" size="s" disabled>Save As&hellip;</sp-button>
+      </div>
+    </footer>
+
+    <!-- PITCH TEST: target left, settings right -->
+    <div id="pitchMain" class="viewMain" style="display: none">
+      <div id="pitchLeft" class="viewLeft">
+        <section id="pitchPane" class="viewPane">
+          <div id="pitchStack">
+            <img id="pitchImageA" alt="" />
+            <img id="pitchImageB" alt="" />
+          </div>
+        </section>
+        <div id="pitchCaption">Stripes are shown wider than they print.</div>
+        <div id="pitchBandsTip" class="infoTip" style="display: none">Each band is printed for the LPI beside it. Start with a wide test, then use a fine test around the best band.</div>
+        <div id="pitchPrintTip" class="infoTip" style="display: none">You can type a unit, such as 100 mm. A wider print makes small differences between bands easier to see.</div>
+        <div id="pitchReadingTip" class="infoTip" style="display: none">Print at 100% scale and check the ruler at the bottom with a real one. Lay the sheet flat with its lenses upright, then tilt it. The band that changes from light to dark all at once is the best match.</div>
+      </div>
+
+      <div id="pitchControls" class="viewControls">
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">Bands</h3>
+            <div class="infoWrap"><div id="pitchBandsInfo" class="info" role="note" tabindex="0" aria-label="About the bands: Each band is printed for the LPI beside it. Start with a wide test, then use a fine test around the best band.">i</div></div>
+            <div class="segmented" role="radiogroup" aria-label="Test">
+              <div id="btnPitchWide" class="segment segmentOn" role="radio" aria-checked="true" tabindex="0" aria-label="Wide test">Wide</div>
+              <div id="btnPitchFine" class="segment" role="radio" aria-checked="false" tabindex="0" aria-label="Fine test">Fine</div>
+            </div>
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Center</span>
+            <input id="pitchCenter" type="text" class="numField" aria-label="Center lenses per inch" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Step</span>
+            <input id="pitchStep" type="text" class="numField" aria-label="Step between bands in lenses per inch" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Number of bands</span>
+            <input id="pitchBands" type="text" class="numField" aria-label="Number of bands" />
+          </div>
+          <div class="readout"><span class="readoutLabel">Range</span><span id="pitchRange" class="readoutValue"></span></div>
+        </section>
+
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">Print size</h3>
+            <div class="infoWrap"><div id="pitchPrintInfo" class="info" role="note" tabindex="0" aria-label="About the print size: You can type a unit, such as 100 mm. A wider print makes small differences between bands easier to see.">i</div></div>
+            <div class="segmented" role="radiogroup" aria-label="Units">
+              <div id="btnPitchIn" class="segment segmentOn" role="radio" aria-checked="true" tabindex="0" aria-label="Inches">in</div>
+              <div id="btnPitchMm" class="segment" role="radio" aria-checked="false" tabindex="0" aria-label="Millimetres">mm</div>
+            </div>
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Width</span>
+            <input id="pitchWidth" type="text" class="numField" aria-label="Print width" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Height</span>
+            <input id="pitchHeight" type="text" class="numField" aria-label="Print height" />
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Resolution</span>
+            <input id="pitchPpi" type="text" class="numField" aria-label="Image resolution in pixels per inch" />
+          </div>
+          <div class="readout"><span class="readoutLabel">Output</span><span id="pitchOutput" class="readoutValue"></span></div>
+          <div class="readout"><span class="readoutLabel">Sampling</span><span id="pitchDensity" class="readoutValue"></span></div>
+        </section>
+
+        <section class="section">
+          <div class="sectionHead">
+            <h3 class="sectionLabel sectionLabelWithInfo">After printing</h3>
+            <div class="infoWrap"><div id="pitchReadingInfo" class="info" role="note" tabindex="0" aria-label="How to read the print: Print at 100% scale and check the ruler at the bottom with a real one. Lay the sheet flat with its lenses upright, then tilt it. The band that changes from light to dark all at once is the best match.">i</div></div>
+          </div>
+          <div class="fieldRow">
+            <span class="fieldLabel">Best band</span>
+            <input id="pitchReading" type="text" class="numField" aria-label="LPI of the best band" />
+          </div>
+          <div class="sectionAction">
+            <div id="btnPitchRefine" class="textButton" role="button" tabindex="0">Fine Test Around It</div>
+            <div id="btnPitchUse" class="textButton" role="button" tabindex="0">Use in Lenticulate</div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <footer id="pitchFooter" class="viewFooter" style="display: none">
+      <span id="pitchSummary" class="viewSummary"></span>
+      <div class="viewActions">
+        <span class="unitLabel">Format</span>
+        <sp-dropdown id="pitchFormat" class="formatMenu" aria-label="File format">
+          <sp-menu slot="options">
+            <sp-menu-item selected>PSD</sp-menu-item>
+            <sp-menu-item>TIFF</sp-menu-item>
+            <sp-menu-item>PNG</sp-menu-item>
+          </sp-menu>
+        </sp-dropdown>
+        <sp-button id="btnPitchMake" variant="cta" size="s">Create Target</sp-button>
+        <sp-button id="btnPitchSave" class="saveButton" variant="secondary" size="s" disabled>Save As&hellip;</sp-button>
       </div>
     </footer>
 

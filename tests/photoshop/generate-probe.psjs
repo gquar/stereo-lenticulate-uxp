@@ -1,0 +1,230 @@
+
+// Runs src/lenticulate/photoshop.js in Photoshop. Use File > Scripts > Browse.
+// It creates its own documents, closes only those, and logs [GENERATE] lines
+// ending in a SUMMARY. Expected pixels are calculated here, not by the plugin.
+"use strict";
+
+const ps = require("photoshop");
+const uxp = require("uxp");
+const { createPhotoshopAdapter } = require("../../src/lenticulate/photoshop.js");
+const { suggestCrop } = require("../../src/lenticulate/crop.js");
+const { app, core, imaging, action, constants } = ps;
+const lfs = uxp.storage.localFileSystem;
+
+const PROFILE = "Adobe RGB (1998)";
+const W = 60, H = 80;
+const adapter = createPhotoshopAdapter(ps);
+const before = new Set(Array.from(app.documents).map(d => d.id));
+const results = [];
+const ours = () => Array.from(app.documents).filter(d => !before.has(d.id));
+const isOpen = id => Array.from(app.documents).some(d => d.id === id);
+
+function check(name, pass, detail) {
+  results.push({ name, pass: Boolean(pass) });
+  console.log(`[GENERATE] ${pass ? "PASS" : "FAIL"} ${name}`, JSON.stringify(detail));
+}
+async function section(name, task) {
+  try { await task(); } catch (error) { check(`${name}: completed`, false, String(error.stack || error)); }
+}
+async function refusal(promise) {
+  try { await promise; return null; } catch (error) { return error; }
+}
+const modal = task => core.executeAsModal(task, { commandName: "Lenticulate generate probe" });
+
+const pixel = (k, x, y) => [k * 70 + 20, x * 4 + 3, y * 3 + 1];
+async function paint(doc, layer, k, box, color = pixel) {
+  const data = new Uint8Array(box.width * box.height * 4);
+  for (let y = 0, i = 0; y < box.height; y++) for (let x = 0; x < box.width; x++) {
+    data.set([...color(k, x + box.left, y + box.top), 255], i); i += 4;
+  }
+  const imageData = await imaging.createImageDataFromBuffer(data, {
+    width: box.width, height: box.height, components: 4, chunky: true, colorSpace: "RGB", colorProfile: PROFILE,
+  });
+  try { await imaging.putPixels({ documentID: doc.id, layerID: layer.id, imageData, replace: true, targetBounds: { left: box.left, top: box.top } }); }
+  finally { imageData.dispose(); }
+}
+async function makeSource(name, width, height, boxes, color) {
+  const doc = await app.createDocument({
+    name, width, height, resolution: 300, depth: 8, profile: PROFILE,
+    mode: constants.NewDocumentMode.RGB, fill: constants.DocumentFill.TRANSPARENT,
+  });
+  const layers = [];
+  for (let k = 0; k < boxes.length; k++) {
+    const layer = k ? await doc.createLayer({ name: `Frame ${k + 1}` }) : doc.layers[0];
+    await paint(doc, layer, k, boxes[k], color);
+    layers.push(layer);
+  }
+  return { doc, layers, ids: layers.map(l => l.id) };
+}
+
+// lpi and ppi in tenths, so the expected frame uses whole numbers only.
+const frameAt = (u, lpi10, ppi10, n) => Math.floor(n * (((2 * u + 1) * lpi10) % (2 * ppi10)) / (2 * ppi10));
+
+async function compare(doc, width, height, expected) {
+  const { imageData, sourceBounds: b } = await imaging.getPixels({
+    documentID: doc.id, sourceBounds: { left: 0, top: 0, right: width, bottom: height }, componentSize: 8, applyAlpha: false,
+  });
+  try {
+    const data = await imageData.getData({ chunky: true });
+    const n = imageData.components;
+    let bad = 0, first = null;
+    const whole = b.left === 0 && b.top === 0 && imageData.width === width && imageData.height === height;
+    for (let y = 0; whole && y < height; y++) for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * n, want = expected(x, y);
+      if (data[i] !== want[0] || data[i + 1] !== want[1] || data[i + 2] !== want[2] || (n === 4 && data[i + 3] !== 255)) {
+        if (!bad++) first = { x, y, got: Array.from(data.slice(i, i + n)), want };
+      }
+    }
+    return { ok: whole && !bad, bad, first };
+  } finally { imageData.dispose(); }
+}
+const findDoc = id => Array.from(app.documents).find(d => d.id === id);
+
+await section("generate", async () => {
+  let source;
+  await modal(async () => {
+    source = await makeSource("Probe art.psd", W, H, [
+      { left: 0, top: 0, width: W, height: H }, { left: 4, top: 3, width: 54, height: 74 }, { left: 2, top: 6, width: 56, height: 73 },
+    ]);
+    const coverLayer = await source.doc.createLayer({ name: "Unrelated" });
+    await paint(source.doc, coverLayer, 0, { left: 0, top: 0, width: W, height: H }, () => [255, 0, 255]);
+  });
+  const { doc, layers, ids } = source;
+  const history = () => Array.from(doc.historyStates).map(h => `${h.id}:${h.name}`);
+  // Read the source's state with the source active, then restore the active
+  // document. The control below shows whether that matters, without plugin code.
+  const state = () => modal(async () => {
+    const active = app.activeDocument;
+    app.activeDocument = doc;
+    const value = JSON.stringify([doc.activeHistoryState.id, history(), Array.from(doc.activeLayers).map(l => l.id), Array.from(doc.layers).map(l => [l.id, l.visible, l.name])]);
+    app.activeDocument = active;
+    return value;
+  });
+  const initial = await state();
+  await modal(async () => {
+    const own = history();
+    const other = await app.createDocument({ width: 8, height: 8, resolution: 72, mode: constants.NewDocumentMode.RGB, fill: constants.DocumentFill.WHITE });
+    const whileInactive = history();
+    await other.closeWithoutSaving();
+    app.activeDocument = doc;
+    console.log("[GENERATE] CONTROL history list while another document is active", JSON.stringify({ own, whileInactive, afterReturn: history() }));
+  });
+
+  const { coverage, document } = await adapter.scanSource(doc.id, ids);
+  const crop = suggestCrop(coverage, { width: 2, height: 3 });
+  // All frames share x 4..58, y 6..77: 54 x 71. The largest 2:3 box is 47 x 71.
+  check("shared crop from real layers", crop.width === 47 && crop.height === 71 && crop.top === 6 && crop.left >= 4 && crop.left + 47 <= 58, crop);
+
+  const print = { width: 47, height: 71, ppi: "720", lpi: "99.4", phase: "0" };
+  const job = { documentId: doc.id, layerIds: ids, reviewed: document, crop, print };
+  const expected = order => (x, y) => pixel(order[frameAt(x, 994, 7200, 3)], x + crop.left, y + crop.top);
+  const one = await adapter.interlace(job);
+  const first = findDoc(one.documentId);
+  const pixels = await compare(first, 47, 71, expected([0, 1, 2]));
+  check("generated document pixels", pixels.ok, pixels);
+  check("generated document is active, unsaved, one visible layer, right size and profile",
+    app.activeDocument.id === first.id && !first.saved && first.layers.length === 1 && first.layers[0].visible &&
+    first.width === 47 && first.height === 71 && Math.abs(first.resolution - 720) < 0.001 && first.colorProfileName === PROFILE,
+    { name: first.name, saved: first.saved, ppi: first.resolution, profile: first.colorProfileName });
+  const after = await state();
+  check("source is unchanged, including its full undo history", after === initial, { initial, after });
+
+  const reversed = await adapter.interlace({ ...job, layerIds: ids.slice().reverse() });
+  check("reversed order", (await compare(findDoc(reversed.documentId), 47, 71, expected([2, 1, 0]))).ok, {});
+
+  // Edit a frame in place: same layer ID, new pixels.
+  await modal(() => paint(doc, layers[1], 1, { left: 4, top: 3, width: 54, height: 74 }, (k, x, y) => [9, y, x]));
+  const fresh = await adapter.interlace(job);
+  const freshPixels = await compare(findDoc(fresh.documentId), 47, 71, (x, y) =>
+    frameAt(x, 994, 7200, 3) === 1 ? [9, y + crop.top, x + crop.left] : expected([0, 1, 2])(x, y));
+  check("an edited layer is read again", freshPixels.ok, freshPixels);
+  check("earlier output is untouched", (await compare(first, 47, 71, expected([0, 1, 2]))).ok, {});
+
+  // Make single host calls fail while everything else stays real.
+  const count = app.documents.length;
+  for (const [name, broken] of [
+    ["write", { putPixels: async () => { throw new Error("injected"); } }],
+    ["read", { getPixels: async options => { if (options.layerID === ids[2]) throw new Error("injected"); return imaging.getPixels(options); } }],
+    ["corrupted write", { createImageDataFromBuffer: (data, options) => { const copy = data.slice(); copy[300] ^= 8; return imaging.createImageDataFromBuffer(copy, options); } }],
+  ]) {
+    const host = {
+      app, core, action, constants,
+      imaging: {
+        getPixels: o => imaging.getPixels(o), putPixels: o => imaging.putPixels(o),
+        createImageDataFromBuffer: (d, o) => imaging.createImageDataFromBuffer(d, o), ...broken,
+      },
+    };
+    const error = await refusal(createPhotoshopAdapter(host).generate(job));
+    check(`${name} failure leaves no document`, error && app.documents.length === count && app.activeDocument.id === doc.id,
+      { error: String(error), documents: app.documents.length, count });
+  }
+  const clear = await refusal(adapter.interlace({ ...job, crop: { left: 0, top: 0, width: 47, height: 71 } }));
+  check("transparent crop is refused first", /Frame 2 has \d+ transparent/.test(String(clear)) && app.documents.length === count, String(clear));
+
+  const folder = await lfs.getTemporaryFolder();
+  for (const format of ["png", "tif", "psd"]) {
+    const target = await adapter.interlace({ ...job, layerIds: [ids[0], ids[2]], print: { ...print, lpi: "49.7" } });
+    const entry = await folder.createFile(`lenticulate-generate-probe.${format}`, { overwrite: true });
+    await adapter.saveOutput({ documentId: target.documentId, entry, sessionToken: lfs.createSessionToken(entry), format });
+    const saved = findDoc(target.documentId).saved;
+    await modal(() => findDoc(target.documentId).closeWithoutSaving());
+    await modal(async () => {
+      const reopened = await app.open(entry);
+      const same = await compare(reopened, 47, 71, (x, y) => pixel([0, 2][frameAt(x, 497, 7200, 2)], x + crop.left, y + crop.top));
+      const facts = { ppi: reopened.resolution, profile: reopened.colorProfileName, layers: reopened.layers.length, savedState: saved };
+      check(`${format} saved and reopened`, same.ok && Math.abs(facts.ppi - 720) < 0.001 && facts.profile === PROFILE, { ...same, ...facts });
+      await reopened.closeWithoutSaving();
+    });
+  }
+});
+
+await section("unsupported layers", async () => {
+  await modal(async () => {
+    const full = { left: 0, top: 0, width: W, height: H };
+    const { doc, layers, ids } = await makeSource("Probe unsupported", W, H, Array(8).fill(full));
+    const run = async (...commands) => {
+      const [bad] = (await action.batchPlay(commands, {})).filter(r => r._obj === "error");
+      if (bad) throw new Error(JSON.stringify(bad));
+    };
+    const select = layer => run({ _obj: "select", _target: [{ _ref: "layer", _id: layer.id }], makeVisible: false });
+    await select(layers[1]);
+    await run({ _obj: "make", new: { _class: "channel" }, at: { _ref: "channel", _enum: "channel", _value: "mask" }, using: { _enum: "userMaskEnabled", _value: "revealAll" } });
+    await select(layers[2]);
+    await run({ _obj: "set", _target: [{ _ref: "property", _property: "layerEffects" }, { _ref: "layer", _enum: "ordinal", _value: "targetEnum" }],
+      to: { _obj: "layerEffects", solidFill: { _obj: "solidFill", enabled: true, mode: { _enum: "blendMode", _value: "normal" }, color: { _obj: "RGBColor", red: 255, grain: 0, blue: 0 }, opacity: { _unit: "percentUnit", _value: 100 } } } });
+    layers[3].blendMode = constants.BlendMode.MULTIPLY;
+    layers[4].opacity = 50;
+    layers[5].visible = false;
+    await select(layers[6]);
+    await run({ _obj: "newPlacedLayer" });
+    ids[6] = Array.from(doc.layers).find(l => String(l.kind) === "smartObject").id;
+    const { problems } = await adapter.inspectSource(doc.id, ids);
+    const has = (id, pattern) => problems.some(p => p.layerId === id && pattern.test(p.message));
+    check("each unsupported layer is named, plain layers are accepted",
+      has(ids[1], /mask/) && has(ids[2], /effects/) && has(ids[3], /blend mode/) && has(ids[4], /opacity/) &&
+      has(ids[5], /hidden/) && has(ids[6], /Smart Objects/) && problems.length === 6, problems);
+    await doc.closeWithoutSaving();
+  });
+});
+
+await section("print size", async () => {
+  let source;
+  await modal(async () => {
+    source = await makeSource("Probe print size", 3000, 4500, Array(4).fill({ left: 0, top: 0, width: 3000, height: 4500 }), k => [k * 60, 100, 200]);
+  });
+  let mark = Date.now();
+  const { coverage, document } = await adapter.scanSource(source.doc.id, source.ids);
+  const scan = Date.now() - mark; mark = Date.now();
+  const crop = suggestCrop(coverage, { width: 2880, height: 4320 });
+  const suggest = Date.now() - mark; mark = Date.now();
+  const print = { width: 2880, height: 4320, ppi: "720", lpi: "49.7", phase: "0" };
+  const { documentId } = await adapter.interlace({ documentId: source.doc.id, layerIds: source.ids, reviewed: document, crop, print });
+  const generate = Date.now() - mark;
+  const same = await compare(findDoc(documentId), 2880, 4320, x => [frameAt(x, 497, 7200, 4) * 60, 100, 200]);
+  check("four 3000 x 4500 frames to 2880 x 4320", same.ok, { crop, ms: { scan, suggest, generate }, ...same });
+});
+
+await modal(async () => { for (const doc of ours()) await doc.closeWithoutSaving(); });
+check("only probe documents were closed", !ours().length && [...before].every(isOpen), { open: app.documents.length });
+const failed = results.filter(r => !r.pass).map(r => r.name);
+console.log("[GENERATE] SUMMARY", JSON.stringify({ host: uxp.host.version, passed: results.length - failed.length, failed }));

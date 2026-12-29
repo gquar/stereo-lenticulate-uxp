@@ -107,6 +107,8 @@ function renderLayerChecklist(layers, containerEl) {
         ` data-layer-id="${layer.id}"` +
         ` data-layer-name="${_escapeAttr(layer.name)}"` +
         ` checked />` +
+        // UXP dims the text right after a checkbox, so give it nothing to dim.
+        `<span></span>` +
         `<span class="layerName">${safeName}${badge}</span>` +
         `</label>`
       );
