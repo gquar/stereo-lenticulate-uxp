@@ -20,7 +20,7 @@ Stereo Lenticulate is an Adobe Photoshop UXP panel for preparing stereoscopic an
 
 ## Where it helps
 
-Stereo artists and photographers can use Stereo Align to correct framing offsets or tilt in left and right drawings or photos before making side-by-side stereograms, stereoscope prints, or red/cyan anaglyphs. The same pairwise workflow helps prepare a sequence of viewpoints for a lenticular print before interlacing, or refine the alignment of digitized stereographs.
+Stereo and lenticular print artists and photographers can use Stereo Align to correct framing offsets or tilt in left and right drawings or photos before making side-by-side stereograms, stereoscope prints, or red/cyan anaglyphs. The same pairwise workflow helps prepare a sequence of viewpoints for a lenticular print before interlacing, or refine the alignment of digitized stereographs.
 
 ## Try it in Photoshop
 
