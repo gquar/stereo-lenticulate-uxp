@@ -2,7 +2,7 @@
 
 Stereo Lenticulate is an Adobe Photoshop UXP panel for preparing stereoscopic and lenticular prints. Align the views, measure your lens sheet, interlace the frames, and preview the tilt without leaving Photoshop.
 
-- **Stereo Align** lines up image layers in pairs with a color-coded edge preview, without adjusting layer opacities.
+- **Stereo Align** lines up image layers in pairs with a color-coded edge preview, so users can quickly transform the layers in the plugin window without needing to manually adjust layer opacities.
 - **Lenticulate** crops the frames together, interlaces them into a new document at your sheet's measured pitch, and simulates the print under its lenses.
 - **Pitch Test** makes a printable target for measuring that pitch.
 
